@@ -233,3 +233,104 @@ impl Vm {
     }
 
 }
+
+/// Field slots for the native `WishesController.wishEffect`, `ItopodPerkController.perkEffect` and
+/// `BeastQuestPerkController.quirkEffect` (guards 22 to 24): `1 + level * effectPerLevel`, at least 1, or 1 below the
+/// required difficulty. Pure reads, called hundreds of times per step on a late save.
+pub(super) struct BonusFields {
+    settings: (u32, usize),
+    difficulty: (u32, usize),
+    // wishEffect
+    wish_character: (u32, usize),
+    wish_properties: (u32, usize),
+    wish_required: (u32, usize),
+    wish_effect: (u32, usize),
+    character_wishes: (u32, usize),
+    wishes_list: (u32, usize),
+    wish_level: (u32, usize),
+    // perkEffect
+    perk_character: (u32, usize),
+    perk_required: (u32, usize),
+    perk_effect: (u32, usize),
+    character_adventure: (u32, usize),
+    adventure_itopod: (u32, usize),
+    itopod_levels: (u32, usize),
+    // quirkEffect
+    quirk_character: (u32, usize),
+    quirk_required: (u32, usize),
+    quirk_effect: (u32, usize),
+    character_beast: (u32, usize),
+    beast_levels: (u32, usize),
+}
+
+impl BonusFields {
+    pub(super) fn resolve(vm: &Vm) -> Option<Self> {
+        let f = |name, field| field_ref(vm, name, field);
+        Some(Self {
+            settings: f("Character", "settings")?,
+            difficulty: f("PlayerSettings", "rebirthDifficulty")?,
+            wish_character: f("WishesController", "character")?,
+            wish_properties: f("WishesController", "properties")?,
+            wish_required: f("WishProperties", "difficultyRequirement")?,
+            wish_effect: f("WishProperties", "effectPerLevel")?,
+            character_wishes: f("Character", "wishes")?,
+            wishes_list: f("Wishes", "wishes")?,
+            wish_level: f("Wish", "level")?,
+            perk_character: f("ItopodPerkController", "character")?,
+            perk_required: f("ItopodPerkController", "perkDifficultyReq")?,
+            perk_effect: f("ItopodPerkController", "effectPerLevel")?,
+            character_adventure: f("Character", "adventure")?,
+            adventure_itopod: f("Adventure", "itopod")?,
+            itopod_levels: f("ITOPOD", "perkLevel")?,
+            quirk_character: f("BeastQuestPerkController", "character")?,
+            quirk_required: f("BeastQuestPerkController", "quirkDifficultyReq")?,
+            quirk_effect: f("BeastQuestPerkController", "effectPerLevel")?,
+            character_beast: f("Character", "beastQuest")?,
+            beast_levels: f("BeastQuest", "quirkLevel")?,
+        })
+    }
+}
+
+/// Element `index` of a `List<T>` held in a field (None when out of range: the interpreter then raises the game's error).
+fn list_item(owner: &Value, field: (u32, usize), index: i32) -> Option<Value> {
+    let Value::Obj(list) = read_field(owner, field)? else { return None };
+    let ext = list.x.try_borrow().ok()?;
+    let Ext::List(items) = &*ext else { return None };
+    items.get(usize::try_from(index).ok()?).cloned()
+}
+
+impl Vm {
+    pub(super) fn native_bonus_effect(&self, guard: u8, base: usize) -> Option<Value> {
+        let f = self.bonus_fields.as_ref()?;
+        let this = self.slots.get(base)?;
+        let Value::I32(id) = *self.slots.get(base + 1)? else { return None };
+        let character_field = match guard { 22 => f.wish_character, 23 => f.perk_character, _ => f.quirk_character };
+        let character = read_field(this, character_field)?;
+        let Value::I32(difficulty) = read_field(&read_field(&character, f.settings)?, f.difficulty)? else { return None };
+        let (required, level, effect) = match guard {
+            22 => {
+                let properties = list_item(this, f.wish_properties, id)?;
+                let wish = list_item(&read_field(&character, f.character_wishes)?, f.wishes_list, id)?;
+                (read_field(&properties, f.wish_required)?, read_field(&wish, f.wish_level)?, read_field(&properties, f.wish_effect)?)
+            }
+            23 => {
+                let itopod = read_field(&read_field(&character, f.character_adventure)?, f.adventure_itopod)?;
+                (list_item(this, f.perk_required, id)?, list_item(&itopod, f.itopod_levels, id)?, list_item(this, f.perk_effect, id)?)
+            }
+            _ => {
+                let beast = read_field(&character, f.character_beast)?;
+                (list_item(this, f.quirk_required, id)?, list_item(&beast, f.beast_levels, id)?, list_item(this, f.quirk_effect, id)?)
+            }
+        };
+        let Value::I32(required) = required else { return None };
+        if difficulty < required {
+            return Some(Value::F32(1.0));
+        }
+        let Value::F32(effect) = effect else { return None };
+        // conv.r4 of the level goes through f64 like the interpreter's `convert`; the arithmetic stays in f32
+        let level = match level { Value::I32(_) | Value::I64(_) => level.as_f64() as f32, _ => return None };
+        let num = 1.0f32 + level * effect;
+        // `if (num < 1f) num = 1f;`: NaN is kept, as with the IL's unordered branch
+        Some(Value::F32(if num < 1.0 { 1.0 } else { num }))
+    }
+}

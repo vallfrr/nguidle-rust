@@ -75,6 +75,7 @@ pub struct Vm {
     achievement_stats: Option<(u32, [Option<Value>; 6])>,
     effective_boss_fields: Option<[(u32, usize); 3]>,
     equip_spec_fields: Option<EquipSpecFields>,
+    bonus_fields: Option<BonusFields>,
 }
 
 impl Vm {
@@ -121,6 +122,7 @@ impl Vm {
             achievement_stats: None,
             effective_boss_fields: None,
             equip_spec_fields: None,
+            bonus_fields: None,
             prof: if std::env::var("CLR_PROF").is_ok() { Some(HashMap::new()) } else { None },
             prof_child: 0,
         };
@@ -140,6 +142,7 @@ impl Vm {
             field_ref(&vm, "PlayerSettings", "rebirthDifficulty")?,
         ]))();
         vm.equip_spec_fields = EquipSpecFields::resolve(&vm);
+        vm.bonus_fields = BonusFields::resolve(&vm);
         vm
     }
 
@@ -507,6 +510,7 @@ impl Vm {
                 18 => self.effective_boss_id(base),
                 20 => self.native_equip_spec_bonus(base),
                 21 => self.native_spec_bonus(base),
+                22..=24 => self.native_bonus_effect(mi.guard, base),
                 // This Update only handles the A/D shortcuts on equipped items.
                 19 if self.slots.get(base).and_then(Value::as_obj).is_some()
                     && !self.eng.keys_edge.contains(&97) && !self.eng.keys_edge.contains(&100) =>
@@ -986,7 +990,7 @@ pub fn trace_m() -> bool {
 
 /// How many times each interpreter shortcut (guard 1..=21) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 22] = [const { std::sync::atomic::AtomicU64::new(0) }; 22];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 25] = [const { std::sync::atomic::AtomicU64::new(0) }; 25];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {

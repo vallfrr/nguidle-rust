@@ -306,6 +306,12 @@ impl Program {
                             && typedef_name(&self.res, ti) == "InventoryController" => 20,
                         "specBonus" if m.signature.parameters.len() == 1
                             && typedef_name(&self.res, ti) == "InventoryController" => 21,
+                        "wishEffect" if m.signature.parameters.len() == 1
+                            && typedef_name(&self.res, ti) == "WishesController" => 22,
+                        "perkEffect" if m.signature.parameters.len() == 1
+                            && typedef_name(&self.res, ti) == "ItopodPerkController" => 23,
+                        "quirkEffect" if m.signature.parameters.len() == 1
+                            && typedef_name(&self.res, ti) == "BeastQuestPerkController" => 24,
                         _ => 0,
                     },
                 });

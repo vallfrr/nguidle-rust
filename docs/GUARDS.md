@@ -25,6 +25,9 @@ The interpreter identifies the following game methods in `clr/src/program.rs` an
 | 19 | LoadoutController.Update | Skip shortcut processing when the relevant keys are absent. Covered by the boss and loadout test. |
 | 20 | InventoryController.equipSpecBonus | Native fast path with fallback. Covered for the saved weapon and all 52 bonus types, enabled and disabled inventory, by `inventory_bonus_shortcuts_match_interpreter_for_all_types`. |
 | 21 | InventoryController.specBonus | Native fast path with fallback. Covered for equipped items and all 52 bonus types, enabled and disabled inventory, by the same test. |
+| 22 | WishesController.wishEffect | Native fast path with fallback (`1 + level * effectPerLevel`, at least 1, 1 below the required difficulty). Covered by the late-save comparison below. |
+| 23 | ItopodPerkController.perkEffect | Same formula on the ITOPOD perks. Same coverage. |
+| 24 | BeastQuestPerkController.quirkEffect | Same formula on the beast quirks. Same coverage. |
 
 The named tests use prepared game data and a suitable save. They compare specific scenarios and do not prove that all possible inputs behave identically. Guard 1 was removed because the skipped updates changed the stored UI state. The remaining guards need broader evidence.
 
@@ -53,3 +56,10 @@ Every row below comes from local runs on the real game (PC, native). `tools/long
 Also identical, with and without all shortcuts: 9 rounds of the same long game (3 game hours, two hours of offline progress in the middle, 124,460 bytes), and 3 rounds from a new game with every feature unlocked (125,884 bytes). The seven named tests above pass on a save produced by the port after 8 game hours (`NGU_TEST_SAVE`, with `NGU_TEST_DLL` and `NGU_TEST_ASSETS`, `cargo test --release -p clr --test wish_tick -- --ignored`); they build the states the long run does not reach (wishes, Titan auto-kill, equipped items).
 
 What this does not show: shortcuts 2, 5, 6, 7 and 20 answered nothing in any long run, and 4 and 9 only in the unlocked-game run, so their gain on a late-game save is unmeasured here; shortcuts 3 and 21 are worth less than 0.2 % of the instructions on every scenario tried. D4 removes a shortcut that shows no gain on the real console. Nothing is removed yet: that needs a late-game save on the console, or the maintainer's decision. No shortcut changed a save in any run.
+
+## Evidence, 28 November 2026 (guards 22 to 24)
+
+A late save from a player (local, not versioned) replayed headless for 2,100 steps (`clr <dll> autoplay`, `NGU_FIXED_NOW`): 72.1 million
+interpreted instructions with `NGU_GUARD_OFF=22,23,24`, 64.0 million with them (-11 %); the final save, the achievements and the
+preferences are byte-identical in both runs, and the save differs from the one loaded. The three methods were called 360,000,
+180,000 and 160,000 times (about 330 calls per step).
