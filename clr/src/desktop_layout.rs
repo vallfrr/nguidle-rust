@@ -384,11 +384,10 @@ impl DesktopLayout {
         // the menu list (L held): every slot of the game's list at the game's own size, over the player column, in one
         // column or, when the rows shown are too few, in more; nothing scrolls (slots not revealed yet keep their place)
         if let Some((node, f)) = features.filter(|_| self.console_hold) {
-            // the frame ends where the page's junction bolts end, so its right corner plates are those bolts' plates
-            let junction = roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && (100.0..200.0).contains(&left(*x)))
-                .map(|(_, _, x)| left(*x) + width(*x)).fold(0.0_f32, f32::max);
-            let column = player.as_ref().map_or((0.0, width(f)), |(_, p)| (left(*p), if junction > left(*p) { junction - left(*p) } else { width(*p) }));
+            // the frame is the player column's own rectangle: its corners and the page's junction bolts make the same pieces
+            let column = player.as_ref().map_or((0.0, width(f)), |(_, p)| (left(*p), width(*p)));
             self.lay_out_list(vm, &node, f, column, v);
+            self.fix_corner_bolts(&roots, v);
         }
         if let Some((panel, shade)) = crate::save_slots::content_panels(vm) {
             let left = self.content_left();
@@ -756,11 +755,24 @@ impl DesktopLayout {
         }
     }
 
+    /// The bolts on the frame's top and bottom edges at the player column's side follow the frame edge (L held: the column
+    /// is not fitted, but its bolts must stay where they are without L).
+    fn fix_corner_bolts(&mut self, roots: &[(String, Value, Xf)], v: f32) {
+        for (_, bolt, x) in roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && left(*x) < 200.0) {
+            let y = 600.0 - x.origin[1];
+            if y > 570.0 {
+                let mut fixed = *x;
+                fixed.origin[1] += 600.0 - v;
+                self.rects.insert(id(bolt).unwrap(), fixed);
+            }
+        }
+    }
+
     /// The menu list while L is held (see `console_vertical`): one column, framed like the player column it replaces (same
     /// rectangle, the game's own frame and bolts), with every slot of the game's list at the game's size. When the rows shown
     /// are too few the slots scroll inside the frame (no scrollbar: the slot cut by the edge shows that there is more).
     fn lay_out_list(&mut self, vm: &Vm, panel: &Value, f: Xf, (x0, column_width): (f32, f32), v: f32) {
-        const EDGE: f32 = 14.0;
+        const EDGE: f32 = 8.0;
         const SLOT_MARGIN: f32 = 9.0;
         const SLOT_RIGHT: f32 = 19.0;
         let Some(view) = children(panel).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Panel").unwrap_or(false)) else { return };
