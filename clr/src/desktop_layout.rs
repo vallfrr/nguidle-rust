@@ -608,13 +608,14 @@ impl DesktopLayout {
                 let has_frame = framed(&go_of(&vp));
                 let inset = if has_frame { 5.0 } else { 0.0 };
                 let header = block.as_ref().map_or(0.0, |block| block.header);
-                let start = t + header.max(inset);
+                let start = t + header;
                 // Framed blocks need room for their corner bolts as well as their straight edges.
                 // An unframed Unity viewport may still extend to the outside edge of the page frame.
                 let clearance = if has_frame { 18.0 } else { 8.0 };
                 let bar_right = (x1 - clearance).min(self.width() - 14.0);
                 let bar = [bar_right - 10.0, (start + 4.0).max(t + clearance), bar_right, e - clearance];
-                let clip = [x0 + inset, start, bar[0] - 2.0, e - inset];
+                // the frame inset only applies to the top and bottom: the game's own texts start at the viewport's left edge
+                let clip = [x0, start, bar[0] - 2.0, e - inset];
                 self.reserve_scrollbar_gutter(&vp, x, rows, clip[0], clip[2]);
                 self.clips.insert(k, ScrollClip { bounds: clip, rows });
                 self.region(k, k, clip, extra, comp, range, off, bar, b - a + range - header - inset);
