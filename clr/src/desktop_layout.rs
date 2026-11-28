@@ -757,8 +757,11 @@ impl DesktopLayout {
     /// rectangle, the game's own frame and bolts), with every slot of the game's list at the game's size. When the rows shown
     /// are too few the slots scroll inside the frame (no scrollbar: the slot cut by the edge shows that there is more).
     fn lay_out_list(&mut self, vm: &Vm, panel: &Value, f: Xf, (x0, column_width): (f32, f32), v: f32) {
-        const EDGE: f32 = 10.0;
-        const SLOT_MARGIN: f32 = 9.0;
+        // the frame's corner bolts take 24 rows at the top and bottom and 14 columns at the junction with the page: the
+        // buttons keep clear of them
+        const EDGE: f32 = 25.0;
+        const SLOT_MARGIN: f32 = 10.0;
+        const SLOT_RIGHT: f32 = 17.0;
         let Some(view) = children(panel).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Panel").unwrap_or(false)) else { return };
         let Some(content) = children(&view).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Content").unwrap_or(false)) else { return };
         let mut slots: Vec<(Value, Xf)> = children(&content).into_iter()
@@ -789,7 +792,7 @@ impl DesktopLayout {
         let pan = self.pan(LIST, extra);
         // the buttons fill the frame's width (the margin the game leaves between its column's buttons and its border)
         let slot_x = x0 + SLOT_MARGIN;
-        let grow = (w - 2.0 * SLOT_MARGIN) / width(first).max(1.0);
+        let grow = (w - SLOT_MARGIN - SLOT_RIGHT) / width(first).max(1.0);
         for (i, (n, x)) in slots.iter().enumerate() {
             let dy = top + 2.0 + i as f32 * pitch - pan - vertical_bounds(*x).0;
             let from = left(*x);
@@ -798,7 +801,7 @@ impl DesktopLayout {
                 vertical(horizontal(r, slot_x + (left(r) - from) * grow, width(r) * grow), t + dy, b - t)
             });
         }
-        self.clips.insert(id(&content).unwrap(), ScrollClip { bounds: [x0, top, x0 + w, bottom], rows: None });
+        self.clips.insert(id(&content).unwrap(), ScrollClip { bounds: [x0 + 4.0, top, x0 + w - 12.0, bottom], rows: None });
         // owner: none (the game's own scrollbar art is not drawn), the region only serves the stick, the wheel and the cursor
         self.region(LIST, usize::MAX, [x0, top, x0 + w, bottom], extra, Value::Null, 0.0, 0.0, [-100.0, 0.0, -90.0, 10.0], slots.len() as f32 * pitch);
     }
