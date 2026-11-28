@@ -384,7 +384,10 @@ impl DesktopLayout {
         // the menu list (L held): every slot of the game's list at the game's own size, over the player column, in one
         // column or, when the rows shown are too few, in more; nothing scrolls (slots not revealed yet keep their place)
         if let Some((node, f)) = features.filter(|_| self.console_hold) {
-            let column = player.as_ref().map_or((0.0, width(f)), |(_, p)| (left(*p), width(*p)));
+            // the frame ends where the page's junction bolts end, so its right corner plates are those bolts' plates
+            let junction = roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && (100.0..200.0).contains(&left(*x)))
+                .map(|(_, _, x)| left(*x) + width(*x)).fold(0.0_f32, f32::max);
+            let column = player.as_ref().map_or((0.0, width(f)), |(_, p)| (left(*p), if junction > left(*p) { junction - left(*p) } else { width(*p) }));
             self.lay_out_list(vm, &node, f, column, v);
         }
         if let Some((panel, shade)) = crate::save_slots::content_panels(vm) {
@@ -757,7 +760,8 @@ impl DesktopLayout {
     /// rectangle, the game's own frame and bolts), with every slot of the game's list at the game's size. When the rows shown
     /// are too few the slots scroll inside the frame (no scrollbar: the slot cut by the edge shows that there is more).
     fn lay_out_list(&mut self, vm: &Vm, panel: &Value, f: Xf, (x0, column_width): (f32, f32), v: f32) {
-        const EDGE: f32 = 10.0;
+        const EDGE: f32 = 14.0;
+        const SLOT_MARGIN: f32 = 9.0;
         let Some(view) = children(panel).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Panel").unwrap_or(false)) else { return };
         let Some(content) = children(&view).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Content").unwrap_or(false)) else { return };
         let mut slots: Vec<(Value, Xf)> = children(&content).into_iter()
@@ -786,10 +790,16 @@ impl DesktopLayout {
         let (top, bottom) = (EDGE, v - EDGE);
         let extra = (slots.len() as f32 * pitch + 4.0 - (bottom - top)).max(0.0);
         let pan = self.pan(LIST, extra);
-        let slot_x = x0 + ((w - width(first)) / 2.0).floor();
+        // the buttons fill the frame's width (the margin the game leaves between its column's buttons and its border)
+        let slot_x = x0 + SLOT_MARGIN;
+        let grow = (w - 2.0 * SLOT_MARGIN) / width(first).max(1.0);
         for (i, (n, x)) in slots.iter().enumerate() {
-            let (dx, dy) = (slot_x - left(*x), top + 2.0 + i as f32 * pitch - pan - vertical_bounds(*x).0);
-            self.map_rects(n, *x, &|r| shift(r, dx, dy));
+            let dy = top + 2.0 + i as f32 * pitch - pan - vertical_bounds(*x).0;
+            let from = left(*x);
+            self.map_rects(n, *x, &|r| {
+                let (t, b) = vertical_bounds(r);
+                vertical(horizontal(r, slot_x + (left(r) - from) * grow, width(r) * grow), t + dy, b - t)
+            });
         }
         self.clips.insert(id(&content).unwrap(), ScrollClip { bounds: [x0, top, x0 + w, bottom], rows: None });
         // owner: none (the game's own scrollbar art is not drawn), the region only serves the stick, the wheel and the cursor

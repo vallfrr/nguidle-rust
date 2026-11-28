@@ -345,10 +345,14 @@ impl Renderer {
             }).unwrap_or_default());
         }
         self.regions.iter_mut().for_each(|r| r.drawn = false);
-        let roots = vm.eng.canvases.iter().filter(|(_, tr)| {
+        let mut roots = vm.eng.canvases.iter().filter(|(_, tr)| {
             with_tr(tr, |t| t.parent.is_null()).unwrap_or(false) &&
                 with_go(&go_of(tr), |g| g.active && !g.port_hidden).unwrap_or(false)
         }).cloned().collect::<Vec<_>>();
+        if vm.eng.desktop_layout.console_hold {
+            // console mode, L held: the menu list is drawn first, so the frame's corner bolts pass over its buttons
+            roots.sort_by_key(|(_, tr)| !with_go(&go_of(tr), |g| g.name == "Features Canvas").unwrap_or(false));
+        }
         let stats = std::env::var("CLR_EMITSTATS").is_ok();
         let sidebar_edge = crate::save_slots::covers_game_content(vm)
             .then(|| self.to_dev([vm.eng.desktop_layout.content_left(), 0.0])[0].floor() as i32);
@@ -667,11 +671,7 @@ impl Renderer {
                 D::None => {}
             }
         }
-        let mut children = with_tr(tr, |t| t.children.clone()).unwrap_or_default();
-        if vm.eng.desktop_layout.console_hold {
-            // console mode, L held: the menu list may be wider than its column and lies over the page
-            children.sort_by_key(|ch| with_go(&go_of(ch), |g| g.name == "Features Canvas").unwrap_or(false));
-        }
+        let children = with_tr(tr, |t| t.children.clone()).unwrap_or_default();
         for ch in children {
             if self.tooltip.as_ref().is_some_and(|tooltip| same(tooltip, &ch)) || crate::motion::is_follower(vm, &ch) {
                 continue;
