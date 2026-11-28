@@ -173,10 +173,9 @@ fn reachable(vm: &mut Vm) -> Vec<Focusable> {
     if let Some(root) = crate::numpad::modal_root(vm) {
         all.retain(|f| within(&f.go, &root));
     }
-    // console mode: an allocation row (+ / - / Cap) is one stop, on its "+" button; left and right act as - and +, square as Cap.
-    // A control that draws nothing (a locked accessory slot, a hidden click zone) is not a stop.
+    // console mode: a control that draws nothing (a locked accessory slot, a hidden click zone) is not a stop
     if vm.eng.console.is_some() {
-        all.retain(|f| !matches!(allocation_role(&f.go), Some(AllocationRole::Minus | AllocationRole::Cap)) && shows_something(&f.go, 3));
+        all.retain(|f| shows_something(&f.go, 3));
     }
     let points: Vec<_> = all.iter().map(|f| {
         let (cx, cy) = center(&f.rect);
@@ -200,50 +199,6 @@ fn shows_something(go: &Value, depth: u8) -> bool {
         _ => false,
     }).unwrap_or(false));
     drawn || (depth > 0 && with_tr(&tr, |t| t.children.clone()).unwrap_or_default().iter().any(|c| shows_something(&go_of(c), depth - 1)))
-}
-
-/// The three small buttons of an allocation row (energy, magic, resource 3 on a skill, a training, an NGU...).
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum AllocationRole {
-    Plus,
-    Minus,
-    Cap,
-}
-
-fn button_caption(go: &Value) -> String {
-    text_under(&transform_of(go), 2).trim().to_string()
-}
-
-/// The role of a button in an allocation row: a "+", "-" or "Cap" button that has the two others as siblings.
-pub(crate) fn allocation_role(go: &Value) -> Option<AllocationRole> {
-    let role = match button_caption(go).as_str() {
-        "+" => AllocationRole::Plus,
-        "-" => AllocationRole::Minus,
-        "Cap" => AllocationRole::Cap,
-        _ => return None,
-    };
-    let siblings = allocation_row(go)?;
-    siblings.iter().any(|(_, r)| *r == AllocationRole::Plus).then_some(role)
-}
-
-/// The "+", "-" and "Cap" buttons next to a button of an allocation row.
-pub(crate) fn allocation_row(go: &Value) -> Option<Vec<(Value, AllocationRole)>> {
-    let parent = with_tr(&transform_of(go), |t| t.parent.clone())?;
-    let mut found = vec![];
-    for child in with_tr(&parent, |t| t.children.clone()).unwrap_or_default() {
-        let sibling = go_of(&child);
-        if !with_go(&sibling, |g| g.active && !g.port_hidden).unwrap_or(false) {
-            continue;
-        }
-        let role = match button_caption(&sibling).as_str() {
-            "+" => AllocationRole::Plus,
-            "-" => AllocationRole::Minus,
-            "Cap" => AllocationRole::Cap,
-            _ => continue,
-        };
-        found.push((sibling, role));
-    }
-    (found.len() >= 2).then_some(found)
 }
 
 /// Controller connectivity of the screen: how many controls there are and the labels of those that no sequence of d-pad

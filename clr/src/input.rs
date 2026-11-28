@@ -551,7 +551,9 @@ impl Vm {
             && on_save_page == self.eng.ptr.hover_on_save_page
             && !offline_screen_visible(self)
             && active_in_hierarchy(&self.eng.ptr.hover);
-        let hit = if edge_d || edge_u || (!down && self.eng.hover_always && !stable_pad) {
+        // a held finger or button that moves keeps updating hover, as Unity's input module does (tooltips follow the finger)
+        let moved_held = down && !edge_d && pos != self.eng.ptr.last_pos;
+        let hit = if edge_d || edge_u || moved_held || (!down && self.eng.hover_always && !stable_pad) {
             raycast(self, p)
         } else if stable_pad {
             self.eng.ptr.hover.clone()
@@ -581,6 +583,9 @@ impl Vm {
             if !sl.is_null() && self.eng.mouse_button == 0 && self.is_slider(&sl) {
                 self.eng.ptr.slider = sl;
             }
+        }
+        if moved_held {
+            self.set_hover(hit.clone(), pos);
         }
         if down && !edge_d {
             let ps = &self.eng.ptr;
