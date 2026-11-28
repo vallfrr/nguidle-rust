@@ -61,7 +61,30 @@ fn select_achievement(mut texture: Tex, locked: bool) -> Tex {
     texture
 }
 
+/// The corner pieces of a framed panel's sliced sprite and nothing else (`<texture>#corners-<border>`): the four
+/// `border` x `border` corners keep the frame's own pixels except the panel's fill colour, the rest is transparent. Drawn
+/// over a panel's contents, things scrolling inside the frame pass under its bolts (console mode's menu list).
+fn corners_only(mut texture: Tex, border: usize) -> Tex {
+    let (w, h) = (texture.w, texture.h);
+    if w < 2 * border + 1 || h < 2 * border + 1 {
+        return texture;
+    }
+    let centre = (h / 2 * w + w / 2) * 4;
+    let fill: [u8; 4] = texture.px[centre..centre + 4].try_into().unwrap();
+    for (i, pixel) in texture.px.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i % w, i / w);
+        let corner = (x < border || x >= w - border) && (y < border || y >= h - border);
+        if !corner || *pixel == fill {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+    texture
+}
+
 fn read_texture(key: &str) -> Option<Tex> {
+    if let Some((file, border)) = key.split_once("#corners-") {
+        return Some(corners_only(read_texture(file)?, border.parse().ok()?));
+    }
     let (file, selection) = match key.split_once('#') {
         Some((file, "selected")) if file.starts_with("steam-achievements/") => (file, Some(false)),
         Some((file, "selected-locked")) if file.starts_with("steam-achievements/") => (file, Some(true)),
@@ -112,6 +135,8 @@ pub struct Renderer {
     pub quads: Vec<Quad>,
     pub textures: Vec<Rc<Tex>>, // index = id - 2
     pub tex_keys: Vec<String>,
+    /// suffix added to the texture key of the images drawn now (a derived texture, see `read_texture`)
+    tex_suffix: Option<String>,
     tex_ids: HashMap<String, Option<u32>>,
     fonts: HashMap<String, Option<Rc<fontdue::Font>>>,
     atlas: Atlas,
@@ -179,6 +204,7 @@ impl Renderer {
             quads: vec![],
             textures: vec![],
             tex_keys: vec![],
+            tex_suffix: None,
             tex_ids: HashMap::new(),
             fonts: HashMap::new(),
             atlas: Atlas { px: vec![0; ATLAS_SIZE * ATLAS_SIZE * 4], x: 1, y: 1, row_h: 0, dirty: true, map: HashMap::new() },
@@ -700,6 +726,24 @@ impl Renderer {
             } else { child_clip };
             self.draw_node(vm, &ch, cx, clip, depth + 1);
         }
+        if vm.eng.desktop_layout.console_hold && with_go(&go, |g| g.name == "Features Panel").unwrap_or(false) {
+            // console mode, L held: the frame's corner bolts are a layer over the menu list (its buttons pass under them)
+            for c in &comps {
+                let image = with_comp(c, |k| match &k.k {
+                    CK::Image(i) if k.enabled && i.typ == 1 => Some(ImageSnap::from(i)),
+                    _ => None,
+                }).flatten();
+                let border = image.as_ref().and_then(|i| with_comp(&i.sprite, |k| match &k.k {
+                    CK::Sprite(s) => Some(s.border[0].max(s.border[1]).max(s.border[2]).max(s.border[3])),
+                    _ => None,
+                }).flatten());
+                if let (Some(i), Some(b)) = (image, border.filter(|b| *b > 0.0)) {
+                    self.tex_suffix = Some(format!("#corners-{}", b as usize));
+                    self.draw_image(vm, &x, &i, graphic_clip, false);
+                    self.tex_suffix = None;
+                }
+            }
+        }
         if self.console_bar_theme.is_some() && !self.drawing_overlay {
             self.draw_console_bar(vm, tr, clip);
         }
@@ -839,6 +883,7 @@ impl Renderer {
                     _ => String::new(),
                 })
                 .unwrap_or_default();
+                let key = match &self.tex_suffix { Some(suffix) => format!("{key}{suffix}"), None => key };
                 (self.tex(&dir, &key), r, b, p)
             }
             None => (None, [0.0; 4], [0.0; 4], 100.0),
