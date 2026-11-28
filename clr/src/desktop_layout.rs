@@ -762,6 +762,7 @@ impl DesktopLayout {
     fn lay_out_list(&mut self, vm: &Vm, panel: &Value, f: Xf, (x0, column_width): (f32, f32), v: f32) {
         const EDGE: f32 = 14.0;
         const SLOT_MARGIN: f32 = 9.0;
+        const SLOT_RIGHT: f32 = 19.0;
         let Some(view) = children(panel).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Panel").unwrap_or(false)) else { return };
         let Some(content) = children(&view).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Content").unwrap_or(false)) else { return };
         let mut slots: Vec<(Value, Xf)> = children(&content).into_iter()
@@ -792,7 +793,7 @@ impl DesktopLayout {
         let pan = self.pan(LIST, extra);
         // the buttons fill the frame's width (the margin the game leaves between its column's buttons and its border)
         let slot_x = x0 + SLOT_MARGIN;
-        let grow = (w - 2.0 * SLOT_MARGIN) / width(first).max(1.0);
+        let grow = (w - SLOT_MARGIN - SLOT_RIGHT) / width(first).max(1.0);
         for (i, (n, x)) in slots.iter().enumerate() {
             let dy = top + 2.0 + i as f32 * pitch - pan - vertical_bounds(*x).0;
             let from = left(*x);
