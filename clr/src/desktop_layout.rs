@@ -697,7 +697,7 @@ impl DesktopLayout {
         }
         // 4G's Sellout Shop: the eight page buttons are two blocks of four, either side of the title; a bought item's name
         // does not repeat "BOUGHT!"
-        if let (Some((buttons, bx)), Some((panel, px))) = (self.named_in(page, "Buttons"), self.named_in(page, "Title Panel")) {
+        if let (Some((buttons, bx)), Some((_, px))) = (self.named_in(page, "Buttons"), self.named_in(page, "Title Panel")) {
             let mut all: Vec<(Value, Xf)> = children(&buttons).into_iter().filter_map(|n| self.now(&n, &bx).map(|x| (n, x))).collect();
             if all.len() == 8 && self.named(&buttons, bx, "Boosts 1").is_some() {
                 all.sort_by(|a, b| left(a.1).total_cmp(&left(b.1)));
@@ -761,7 +761,7 @@ impl DesktopLayout {
         // and sits above Achievements, as wide as the other buttons
         if let Some((menu, mx)) = self.named_in(page, "Info Menu + Controller") {
             let first_page = self.named(&menu, mx, "Info Text").is_none_or(|(t, _)| text_of(&t).trim_start().starts_with("Hey Steam"));
-            if let (false, Some((shop, sx)), Some((first, fx))) = (first_page, self.named(&menu, mx, "Sellout Shop (console)"), self.named(&menu, mx, "Achievements")) {
+            if let (false, Some((shop, sx)), Some((_, fx))) = (first_page, self.named(&menu, mx, "Sellout Shop (console)"), self.named(&menu, mx, "Achievements")) {
                 let top = vertical_bounds(fx).0 - 50.0;
                 let (l, w) = (left(fx), width(fx));
                 self.map_rects(&shop, sx, &|r| { vertical(horizontal(r, l, w), top, 44.0) });
@@ -1000,7 +1000,7 @@ impl DesktopLayout {
 
     /// Fits the static layout first and hands any scrolling to a single authored block. `squash`: what still does not fit
     /// is shrunk to the rows shown (the player column, whose buttons must all stay on screen) instead of scrolling.
-    fn fit(&mut self, vm: &Vm, parts: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>, allow_scroll: bool, squash: bool) {
+    fn fit(&mut self, vm: &Vm, parts: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>, allow_scroll: bool, _squash: bool) {
         let block = (allow_scroll && !self.no_block).then(|| self.scroll_block(vm, parts, views, target)).flatten();
         let chosen: FxMap<_, _> = block.iter().map(|block| {
             let key = id(&block.node).unwrap();
@@ -1049,7 +1049,7 @@ impl DesktopLayout {
                 for group in self.grids.clone() {
                     self.scale_group(&group, k);
                 }
-                return self.fit(vm, parts, target, views, allow_scroll, squash);
+                return self.fit(vm, parts, target, views, allow_scroll, _squash);
             }
         }
         trim_rows(&runs, &mut size, &floors, &borders, true, &mut need, [0.0, 600.0], EDGE_GAP);
@@ -1606,7 +1606,6 @@ fn horizontal(mut x: Xf, left: f32, w: f32) -> Xf {
 }
 
 /// Piecewise-linear map of rows: (from, to) pairs; past the last pair rows shift.
-
 fn piecewise(y: f32, map: &[(f32, f32)]) -> f32 {
     for w in map.windows(2) {
         let ((a0, b0), (a1, b1)) = (w[0], w[1]);
