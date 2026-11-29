@@ -793,14 +793,14 @@ impl DesktopLayout {
                     let (lt, lb) = vertical_bounds(lx);
                     let dy = bottom + 2.0 - lt;
                     if dy < 0.0 {
+                        // the whole log comes up (its parts keep their places), then its frame and view reach down again
+                        self.map_rects(&log, lx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+                        let lx = self.now(&log, &lx).unwrap_or(lx);
                         if let Some((view, vx)) = self.named(&log, lx, "Scroll Rect") {
-                            if let Some((list, cx)) = self.named(&view, vx, "Contents") {
-                                self.map_rects(&list, cx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
-                            }
                             let (vt, vb) = vertical_bounds(vx);
-                            self.resize_own(&view, vx, vertical(vx, vt + dy, vb - vt - dy));
+                            self.resize_own(&view, vx, vertical(vx, vt, vb - vt - dy));
                         }
-                        self.resize_own(&log, lx, vertical(lx, lt + dy, lb - lt - dy));
+                        self.resize_own(&log, lx, vertical(lx, lt + dy, lb - lt));
                     }
                     if let Some((bar, bx)) = self.named(&log, lx, "Explore Scrollbar") {
                         self.banish(&bar, bx);
@@ -969,10 +969,9 @@ impl DesktopLayout {
         if let Some((image, ix)) = self.named_in(page, "Beard Menu + AllBeardController").and_then(|(m, mx)| self.named(&m, mx, "Beard Image")) {
             self.grids.push(vec![(image, ix)]);
         }
-        // Cards: the deck scrolls without a bar; the mayo table's "Toggle." heading gets the width it needs (one line)
+        // Cards: the deck scrolls without a bar (pressed, the cards' texts overlap); the mayo table's "Toggle." heading gets the width it needs (one line)
         if let Some((menu, mx)) = self.named_in(page, "Cards Menu") {
             self.quiet.extend(["Deck Slots", "Cards Menu"]);
-            self.no_block = true;
             if let Some((toggle, tx)) = self.named(&menu, mx, "Toggle") {
                 let c = center(tx);
                 self.map_rects(&toggle, tx, &|r| horizontal(r, c - 40.0, 80.0));
@@ -1305,7 +1304,7 @@ impl DesktopLayout {
                     let bar_right = (x1 - 2.0).min(self.width() - 3.0);
                     let bar = [bar_right - 8.0, (start + 4.0).max(t + 14.0), bar_right, e - 14.0];
                     // only the top and bottom take the frame's inset: the game's own texts start at the viewport's left edge
-                    (bar, [x0, start, (x1 - inset).min(self.width() - inset), e - inset])
+                    (bar, [x0, start.max(t + inset), (x1 - inset).min(self.width() - inset), e - inset])
                 };
                 let inset = if has_frame { if self.console_modal { 5.0 } else { 8.0 } } else { 0.0 };
                 let bar = if with_go(&go_of(&vp), |g| self.quiet.contains(&g.name.as_str())).unwrap_or(false) { [-100.0, 0.0, -90.0, 10.0] } else { bar };
