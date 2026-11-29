@@ -116,6 +116,8 @@ struct ListSpan {
     top: f32,
     bottom: f32,
     real: f32,
+    /// the same without the view's height as a ceiling (a content longer than the view)
+    full: f32,
 }
 
 pub const COLUMN: usize = 2;
@@ -566,6 +568,16 @@ impl DesktopLayout {
         })
     }
 
+    /// Drops the rectangles laid out for a subtree: it is placed again from its scene rectangles.
+    fn forget(&mut self, tr: &Value) {
+        if let Some(key) = id(tr) {
+            self.rects.remove(&key);
+        }
+        for ch in children(tr) {
+            self.forget(&ch);
+        }
+    }
+
     /// Puts a subtree away (off the left edge: nothing measures it, nothing draws it on screen).
     fn banish(&mut self, tr: &Value, x: Xf) {
         self.map_rects(tr, x, &|r| horizontal(r, left(r) - 4000.0, width(r)));
@@ -688,6 +700,24 @@ impl DesktopLayout {
                     (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && visible(at)).then_some((n, at))
                 }).collect();
                 self.grids.push(slots);
+            }
+        }
+        // Rebirth: the "Your NUMBER will be" line follows the list of bonuses (one blank line), whatever its length
+        if let Some((panel, px)) = self.named_in(page, "Display Panel") {
+            if let (Some((info, ix)), Some((diff, dx))) = (self.named(&panel, px, "Rebirth Info"), self.named(&panel, px, "Rebirth Difference")) {
+                if let Some(real) = self.text_height(vm, &info, ix, 2) {
+                    let want = vertical_bounds(ix).0 + real + 16.0;
+                    let dy = want - vertical_bounds(dx).0;
+                    if dy < 0.0 {
+                        self.map_rects(&diff, dx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+                    }
+                    for node in [&info, &diff] {
+                        tidy(self, node, 2);
+                    }
+                    if let Some((values, _)) = self.named(&panel, px, "Rebirth Values") {
+                        tidy(self, &values, 2);
+                    }
+                }
             }
         }
         // every cell grid may shrink (before anything scrolls) when its page does not fit
@@ -981,8 +1011,12 @@ impl DesktopLayout {
             let pan = id(&list.tr).and_then(|k| inner.get(&k)).map_or(0.0, |p| p.0);
             let (shown_top, shown_bottom) = (f(list.top), f(list.bottom));
             let dy = shown_top - list.top - pan;
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] follow {} dy {dy:.1} shown {shown_top:.1}-{shown_bottom:.1}", followed.len());
+            }
             for (node, at) in followed {
                 let (t, b) = vertical_bounds(at);
+                self.forget(&node);
                 if t + dy < shown_top || b + dy > shown_bottom {
                     self.banish(&node, at);
                 } else {
@@ -990,7 +1024,7 @@ impl DesktopLayout {
                 }
             }
         }
-        for ListSpan { tr: vp, top: a, bottom: b, real } in lists {
+        for ListSpan { tr: vp, top: a, bottom: b, real, full } in lists {
             let k = id(&vp).unwrap_or(0);
             let (t, e) = (f(a), f(b));
             let extra = (real.min(b - a) - (e - t)).max(0.0);
@@ -998,6 +1032,8 @@ impl DesktopLayout {
             let (x0, x1) = (left(x), left(x) + width(x));
             let comp = chosen.get(&k).cloned().unwrap_or_default();
             let (range, off) = native_scroll(vm, &comp);
+            // what the game's content makes scrollable beyond what it really holds (blank rows) is not scrolled
+            let range = range.min((full - (b - a)).max(0.0));
             if extra + range > 0.01 {
                 let has_frame = framed(&go_of(&vp));
                 let header = block.as_ref().map_or(0.0, |block| block.header);
@@ -1129,11 +1165,12 @@ impl DesktopLayout {
             return;
         }
         if views.contains_key(&id(tr).unwrap_or(0)) && h > LIST_MIN {
-            let real = self.content_rows(vm, tr, x, views).map_or(h, |rows| rows.min(h));
+            let full = self.content_rows(vm, tr, x, views).unwrap_or(h);
+            let real = full.min(h);
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
                 eprintln!("[fit] list {} {:.0}-{:.0} real {real:.0}", with_go(&go, |g| g.name.clone()).unwrap_or_default(), top, top + h);
             }
-            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real });
+            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full });
             return;
         }
         let mut content = false;
@@ -1176,7 +1213,7 @@ impl DesktopLayout {
             edges.push(top);
             edges.push(top + h);
         }
-        if content && h < 560.0 {
+        if content {
             let (mut a, mut b) = (top, top + h);
             if let Some((comp, align)) = text {
                 // a lone text takes its real lines, placed as its anchor puts them in the rectangle
@@ -1188,11 +1225,19 @@ impl DesktopLayout {
                     }
                 }
             }
+            if b - a >= 560.0 {
+                // a picture or a frame as tall as the page is not content to keep rows for
+                return self.rows_children(vm, tr, x, views, solid, lists);
+            }
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
                 eprintln!("[fit] solid {:.0}-{:.0} {}", a, b, with_go(&go, |g| g.name.clone()).unwrap_or_default());
             }
             solid.push((a - PAD, b + PAD));
         }
+        self.rows_children(vm, tr, x, views, solid, lists);
+    }
+
+    fn rows_children(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<ListSpan>) {
         for ch in children(tr) {
             if let Some(cx) = self.now(&ch, &x) {
                 self.rows_of(vm, &ch, cx, views, solid, lists);
@@ -1605,7 +1650,7 @@ mod tests {
     fn tighten_inner_gaps_before_shortening_lists() {
         let bounds = [0.0, 240.0];
         let solid = [(18.0, 30.0), (44.0, 60.0), (210.0, 222.0)];
-        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0 }];
+        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0, full: 150.0 }];
         let runs = row_runs(bounds, &solid, &lists);
         let mut sizes: Vec<_> = runs.iter().map(|(_, start, end)| end - start).collect();
         let mut overflow = 20.0;
