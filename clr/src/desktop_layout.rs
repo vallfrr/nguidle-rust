@@ -43,6 +43,8 @@ pub struct DesktopLayout {
     frame_edges: std::cell::RefCell<Vec<f32>>,
     /// the scene's own rectangle of the scroll block (its children are placed relative to it)
     holder: FxMap<usize, Xf>,
+    /// the page has no scroll block (it is pressed to fit instead)
+    no_block: bool,
     /// cell grids that may be shrunk (together, same factor) when the page does not fit, before anything scrolls
     grids: Vec<Vec<(Value, Xf)>>,
     grid_pending: bool,
@@ -277,6 +279,7 @@ impl DesktopLayout {
         self.quiet.clear();
         self.holder.clear();
         self.grid_pending = false;
+        self.no_block = false;
         self.pans.clear();
         self.regions.clear();
     }
@@ -300,6 +303,7 @@ impl DesktopLayout {
         self.quiet.clear();
         self.holder.clear();
         self.grid_pending = false;
+        self.no_block = false;
         self.shift = 0.0;
         self.console_modal = false;
         let extra = self.width() - BASE;
@@ -507,6 +511,16 @@ impl DesktopLayout {
         None
     }
 
+    fn named_all(&self, tr: &Value, x: Xf, name: &str, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name == name).unwrap_or(false) {
+                out.push((ch.clone(), cx));
+            }
+            self.named_all(&ch, cx, name, out);
+        }
+    }
+
     fn named_in(&self, page: &[(Value, Xf)], name: &str) -> Option<(Value, Xf)> {
         page.iter().find_map(|(root, x)| {
             if with_go(&go_of(root), |g| g.name == name).unwrap_or(false) { Some((root.clone(), *x)) } else { self.named(root, *x, name) }
@@ -588,6 +602,44 @@ impl DesktopLayout {
                 self.map_rects(&frame, shifted, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + down, b - t) });
             }
             self.quiet.push("Scroll Rect");
+        }
+        // Daily Spin: the box with its own bolts around the reward table is not drawn (the page's frame is enough), and no
+        // part scrolls: the table's rows are pressed together
+        if let Some((menu, mx)) = self.named_in(page, "Daily Spin Menu") {
+            let mut boxes = vec![];
+            self.named_all(&menu, mx, "Possible Rewards", &mut boxes);
+            for (node, _) in boxes.iter().filter(|(n, _)| framed(&go_of(n))) {
+                if let Some(key) = id(node) {
+                    self.frameless.insert(key);
+                }
+            }
+            self.no_block = true;
+        }
+        // 4G's Sellout Shop: the eight page buttons are two blocks of four, either side of the title; a bought item's name
+        // does not repeat "BOUGHT!"
+        if let (Some((buttons, bx)), Some((panel, px))) = (self.named_in(page, "Buttons"), self.named_in(page, "Title Panel")) {
+            let mut all: Vec<(Value, Xf)> = children(&buttons).into_iter().filter_map(|n| self.now(&n, &bx).map(|x| (n, x))).collect();
+            if all.len() == 8 && self.named(&buttons, bx, "Boosts 1").is_some() {
+                all.sort_by(|a, b| left(a.1).total_cmp(&left(b.1)));
+                let (west, east) = all.split_at(4);
+                let top = vertical_bounds(px).0 + 14.0;
+                let first_row = all.iter().map(|(_, x)| vertical_bounds(*x).0).fold(f32::MAX, f32::min);
+                let (lx, rx) = (left(px) + 26.0, left(px) + width(px) - 26.0);
+                let west_left = west.iter().map(|(_, x)| left(*x)).fold(f32::MAX, f32::min);
+                let east_right = east.iter().map(|(_, x)| left(*x) + width(*x)).fold(f32::MIN, f32::max);
+                for (n, x) in west.iter().chain(east.iter()) {
+                    let to = if west.iter().any(|(m, _)| crate::unity::same(m, n)) { lx + left(*x) - west_left } else { rx - (east_right - left(*x)) };
+                    let dy = top - first_row;
+                    self.map_rects(n, *x, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, r.origin[0] * 0.0 + to + (left(r) - left(*x)), width(r)), t + dy, b - t) });
+                }
+            }
+            let mut names = vec![];
+            for (root, rx) in page {
+                self.named_all(root, *rx, "Item Info", &mut names);
+            }
+            for (n, _) in names {
+                tidy(self, &n, 4);
+            }
         }
         // Inventory: equipment and bag cells shrink together (the bag holds 60 cells a page: the game's own paging stays)
         if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
@@ -750,7 +802,7 @@ impl DesktopLayout {
     /// Fits the static layout first and hands any scrolling to a single authored block. `squash`: what still does not fit
     /// is shrunk to the rows shown (the player column, whose buttons must all stay on screen) instead of scrolling.
     fn fit(&mut self, vm: &Vm, parts: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>, allow_scroll: bool, squash: bool) {
-        let block = allow_scroll.then(|| self.scroll_block(vm, parts, views, target)).flatten();
+        let block = (allow_scroll && !self.no_block).then(|| self.scroll_block(vm, parts, views, target)).flatten();
         let chosen: FxMap<_, _> = block.iter().map(|block| {
             let key = id(&block.node).unwrap();
             self.holder.insert(key, block.original);

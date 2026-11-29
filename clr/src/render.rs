@@ -196,7 +196,20 @@ pub(crate) fn tidy_text(text: &mut String, mode: u8) {
         return;
     }
     text.truncate(text.trim_end().len());
-    if mode >= 2 {
+    if mode == 4 {
+        // a shop item's name without its "BOUGHT!" line (the buy button says it)
+        if let Some(i) = text.to_lowercase().rfind("bought!") {
+            let tail = &text[i + 7..];
+            let mut in_tag = false;
+            let only_tags = tail.chars().all(|c| { if c == '<' { in_tag = true; true } else if c == '>' { in_tag = false; true } else { in_tag || c.is_whitespace() } });
+            if only_tags {
+                let cut = text[..i].rfind('\n').unwrap_or(i);
+                text.truncate(cut);
+                text.truncate(text.trim_end().len());
+            }
+        }
+    }
+    if mode >= 2 && mode != 4 {
         let keep = if mode == 2 { "
 
 " } else { "
