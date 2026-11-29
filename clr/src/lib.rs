@@ -27,6 +27,7 @@ pub use save_format as nrbf;
 pub mod serial;
 pub mod program;
 pub mod render;
+pub mod repage;
 pub mod resume;
 mod save_slots;
 pub mod script;

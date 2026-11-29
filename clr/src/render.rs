@@ -1180,7 +1180,13 @@ impl Renderer {
         }
         let dev_scale = self.scale * x.scale[1].abs();
         let (c, s) = rotation_axes(x.rot);
+        // Truncate (Unity): a line after the first that does not fit in the rectangle is not drawn at all
+        let first_line = lay.glyphs.first().map(|g| g.base_y);
+        let bottom = -x.pivot[1] * x.h;
         for g in lay.glyphs.iter() {
+            if t.vov == 0 && Some(g.base_y) != first_line && g.base_y - g.size * 0.25 < bottom - 0.5 {
+                continue;
+            }
             let (f, fid) = if g.bold { (&lay.fb, lay.fb_id) } else { (&lay.fr, lay.fr_id) };
             let px = g.size * dev_scale;
             if let Some((u0, v0, u1, v1, gm)) = self.glyph(fid, f, g.ch, px) {

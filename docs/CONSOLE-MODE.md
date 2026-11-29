@@ -140,8 +140,19 @@ separator or box frame not drawn), `follow` (a node that slides with the scrolle
 shrink), `quiet` (a scroll view whose bar is hidden), `no_block` (nothing scrolls on this page) and `uniform` (a painted
 page: its rows are scaled evenly). Recipes so far: Basic Training (one block, help button follows), Time Machine,
 Adventure, Inventory, Daily Spin, the Sellout shops, Settings (no resolution buttons), Challenges, Achievements,
-Gold Diggers, Rebirth, Info 'n Stuff, Bestiary, the Bottomless Pit. Bolts on the seam between the player column and the
-page that land on one of the column's are hidden.
+Gold Diggers, Rebirth, Info 'n Stuff, Bestiary, the Bottomless Pit, NGU/Beards/Hacks (no title line), Cards (no scroll,
+no bar), the Christmas and Special Prize pictures (0.8). `regrid` lays a grid out again in more columns (inventory bag
+15 x 4, achievements 13 x 7). Bolts on the seam between the player column and the page that land on one of the column's
+are hidden; a page panel whose top or bottom line meets the seam beside one of the column's junctions is not framed
+(maintainer: rather no line than two plates on top of each other).
+
+### Shorter pages (`repage.rs`)
+In console mode the paged grids show fewer rows and get more pages, so nothing scrolls: Wishes 2 x 7 with numbered page
+buttons, Quirks, ITOPOD Perks and Item List 12 x 7, Achievements 13 x 7, Bestiary 12 x 3. The game's own paging does the
+work: the page size its `changePage` / `currentPages` multiply by (108) is read at run time (`Op::PageSize`, set in
+`lower`), the lists paged over by their length (Wishes pods, Bestiary icons) are shortened, the cells left out are hidden
+and the missing page buttons are copies of the last one (their click calls `changePage` with their page). Everything is
+put back when the mode goes off. The inventory keeps the game's 60 cells a page (its size is written all over the game).
 
 ### How to change it
 - Scale steps: `SCALES` in `console_mode.rs`; the zoom is capped so the page never gets narrower than `MIN_WIDTH`.

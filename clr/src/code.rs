@@ -24,6 +24,8 @@ pub enum Op {
     Ldarga(u16),
     Ldloca(u16),
     I4(i32),
+    /// a game page size, shortened in console mode (`repage`)
+    PageSize(u8),
     I8(i64),
     R4(f32),
     R8(f64),

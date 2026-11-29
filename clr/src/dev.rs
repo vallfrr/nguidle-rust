@@ -38,6 +38,10 @@ pub fn show(vm: &mut Vm, v: &Value) -> String {
         Value::I64(x) => x.to_string(),
         Value::F32(x) => x.to_string(),
         Value::F64(x) => x.to_string(),
+        Value::Obj(o) => match &*o.x.borrow() {
+            Ext::List(l) | Ext::Arr(l) => format!("{} [{}]", vm.describe(v), l.len()),
+            _ => vm.describe(v),
+        },
         o => vm.describe(o),
     }
 }

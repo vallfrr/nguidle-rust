@@ -13,6 +13,7 @@ This index covers first-party tracked Rust source files. The source file names i
 - `clr/src/console_mode.rs` — Gamepad-first presentation and console layout.
 - `clr/src/cooking_score.rs` — Cooking score optimization used by the interpreter.
 - `clr/src/desktop_layout.rs` — PC presentation rectangles. Game scripts keep their original RectTransforms.
+- `clr/src/repage.rs` — console mode's shorter pages: page size read at run time, shortened cell lists, copied page buttons.
 - `clr/src/dotnet_random.rs` — Seeded System.Random sequence used by the original Mono runtime.
 - `clr/src/dev.rs` — Script-driven development tools (designed for the assistant: text output, no manual clicks).
 - `clr/src/dropdown.rs` — Dropdown interaction and selection behavior.

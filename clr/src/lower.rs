@@ -271,8 +271,15 @@ impl Vm {
             .collect();
         let mut ops = Vec::with_capacity(body.instructions.len());
         let mut ext = Vec::with_capacity(body.instructions.len());
+        // console mode's shorter pages (see `repage`): the page size these methods multiply by is read at run time
+        let page_kind = crate::repage::page_kind(&self.types[info.owner as usize].name, &info.name);
         for ins in &body.instructions {
             self.last_meta = None;
+            if let (Some(k), Instruction::LoadConstantInt32(crate::repage::GAME_PAGE)) = (page_kind, ins) {
+                ops.push(Op::PageSize(k));
+                ext.push(None);
+                continue;
+            }
             ops.push(self.lower_ins(ins));
             ext.push(self.last_meta.take());
         }

@@ -404,6 +404,8 @@ pub struct Console {
     columns: Option<(Value, Value)>,
     /// junction bolts of the root canvas: on the menu column's right edge, and on the player column's sections
     bolts: Option<(Vec<Value>, Vec<Value>)>,
+    /// shorter pages of the paged grids (put back when the mode goes off)
+    repage: crate::repage::Repage,
 }
 
 /// Buttons of the menu column that open a menu (`MenuSwapper.swapMenu(id)`), top to bottom, with their menu id.
@@ -629,6 +631,7 @@ impl Console {
         for b in &sections {
             set_hidden(b, self.hold);
         }
+        self.repage.apply(vm);
         vm.eng.desktop_layout.console = true;
         vm.eng.desktop_layout.console_hold = self.hold;
     }
@@ -656,6 +659,7 @@ impl Console {
         for b in self.bolts.take().map(|(a, b)| [a, b].concat()).unwrap_or_default() {
             set_hidden(&b, false);
         }
+        self.repage.release(vm);
         vm.eng.desktop_layout.reset_console();
         relayout(vm);
     }

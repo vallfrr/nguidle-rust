@@ -244,7 +244,7 @@ impl Model {
         self.job = job.clone();
         std::thread::spawn(move || {
             let progress = job.clone();
-            let result = ngu_prep::prepare::prepare_vita(&game, &output, &mut |text| {
+            let result = ngu_prep::prepare::prepare_vita(&game, &output, None, &mut |text| {
                 progress.lock().unwrap().text = text.to_owned()
             })
             .map(|_| ())
