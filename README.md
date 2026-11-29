@@ -53,7 +53,8 @@ the **Steam Achievements** tab. The Steam tab has two pages of milestones
 with details and unlock status. The preparer caches their icons from Steam
 Community in the local data directory. Refresh a prepared profile with
 `python tools/fetch-achievement-icons.py <prepared-data-directory>`. The game reads the cache
-offline and shows achievement names when an icon is unavailable.
+offline and shows achievement names when an icon is unavailable. For the Vita, pass that cache's
+`tex/steam-achievements` folder as a third folder to `ngu-prepare vita` to put the icons in `ngu.pak`.
 
 ## Web host
 
