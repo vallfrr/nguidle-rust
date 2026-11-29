@@ -546,6 +546,30 @@ impl DesktopLayout {
                 self.drop_line(&page, &panel, b);
             }
         }
+        // a bolt marks the end of a line: where no full-width line is drawn any more (a separator that was dropped,
+        // squeezed away or never there) the bolt goes with it
+        let mut lines: Vec<f32> = vec![];
+        for (root, rx) in &page {
+            if width(*rx) >= 600.0 && framed(&go_of(root)) && !self.frameless.contains(&id(root).unwrap_or(0)) {
+                let (t, b) = vertical_bounds(*rx);
+                lines.extend([t, b]);
+            }
+            self.line_edges(root, *rx, &mut lines);
+        }
+        let mut all = vec![];
+        for (root, rx) in &page {
+            self.all_bolts(root, *rx, &mut all);
+        }
+        for (bolt, at) in all {
+            let (t, b) = vertical_bounds(at);
+            let y = (t + b) / 2.0;
+            if left(at) > -1000.0 && !lines.iter().any(|l| (l - y).abs() < 24.0) {
+                if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                    eprintln!("[orphan bolt] y {y:.0} lines {lines:?}");
+                }
+                self.banish(&bolt, at);
+            }
+        }
         // pop-ups stay centred on the rows shown
         if let Some((_, root, x)) = boxes {
             let lift = (600.0 - v) / 2.0;
@@ -650,6 +674,22 @@ impl DesktopLayout {
             if ((t + b) / 2.0 - y).abs() < 20.0 {
                 self.banish(&bolt, at);
             }
+        }
+    }
+
+    /// Rows (top and bottom edges) of the full-width framed panels that are drawn, below `tr`.
+    fn line_edges(&self, tr: &Value, x: Xf, out: &mut Vec<f32>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            let go = go_of(&ch);
+            if !with_go(&go, |g| g.active && !g.port_hidden).unwrap_or(false) {
+                continue;
+            }
+            if width(cx) >= 600.0 && visible(cx) && framed(&go) && !self.frameless.contains(&id(&ch).unwrap_or(0)) {
+                let (t, b) = vertical_bounds(cx);
+                out.extend([t, b]);
+            }
+            self.line_edges(&ch, cx, out);
         }
     }
 
