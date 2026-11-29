@@ -28,7 +28,7 @@ may dip, they must stay above 40 FPS, and nobody investigates a single 40 ms men
 
 ### Buttons (PlayStation layout, same on every console page)
 - **R05** Cross validates (not circle, whatever the console region). Circle goes back / closes. Square is the game's right
-  click ("Cap" on allocation rows). Triangle shows or hides the selected control's information.
+  click. Triangle shows or hides the selected control's information.
 - **R06** The **triangle information is a toggle**: pressed once it stays on while the selection moves to other items;
   pressed again it goes off and stays off. (Applied to the other toggle-like buttons only where it feels natural.)
 - **R07** L and R tap: previous / next menu. L held: the menu list replaces the player column (existing).
@@ -46,7 +46,7 @@ may dip, they must stay above 40 FPS, and nobody investigates a single 40 ms men
   opens an in-game **number pad** drawn in the game's style (digits, K / M / B, x2, /2, Max, Half, Idle, Clear, apply with
   Start or its own button). It replaces the system keyboard for every field that expects only digits. Other text fields use
   an in-game keyboard in the same style, **except the player's name**, which keeps the console's own keyboard.
-- **R12** **Allocation rows** (+ / - / Cap): left / right give - / +, holding repeats with acceleration, square is Cap.
+- **R12** **Allocation rows** (+ / - / Cap): dropped by the maintainer (28 Nov 2026); each button is an ordinary stop.
 - **R13** **Adventure**: the face buttons fire the attack and defence skills of the current page; the page changes with a
   button that is not Select (to be chosen from the code and the wiki; Select is Info 'n Stuff); left / right change zone.
   The 18 keyboard actions of the original (Q W E R T Y / A S D F G H / Z X C V B and arrows) must all be reachable.
@@ -103,8 +103,7 @@ The maintainer was away; each of these is open to correction after his playtest.
   is typed as text in the game, "100 %" in the cap modifier too). The pad is modal: nothing behind it can be selected.
   Other text fields use the host's keyboard: the maintainer chose it on 28 November 2026 (no in-game keyboard). Max, Half
   and Idle are not on the pad: the same screens show the game's own Cap, 1/2, 1/4 and Idle buttons next to the field.
-- **R12** an allocation row is one selection stop (its "+" button); the "-" and "Cap" buttons are not stops. Left / right and
-  square act on them. Hold repeats at the decoder's rate (every 0.12 s, every 0.05 s after 1.5 s held).
+- **R12** dropped after the playtest: "+", "-" and "Cap" are ordinary stops; left / right only move the selection.
 - **R14** an item is picked up when the control has a drag handler: cross presses and holds, cross again releases on the
   selection (merges and swaps are the game's), circle releases where it was picked up. The PC window clicks whole.
 - **R15** the memory is applied two frames after a menu opens, when its page has been laid out; the first time the selection

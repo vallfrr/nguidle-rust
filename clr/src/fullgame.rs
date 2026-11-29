@@ -409,18 +409,19 @@ fn controller(vm: &mut Vm, r: &mut Report) {
         pad_ok = opened && !crate::numpad::is_open(vm);
     }
     r.check("number pad", pad_ok, "cross on the Input field opens the pad, a key and Start (OK) close it");
-    // allocation rows: right adds energy, left takes it back, square is Cap
+    // allocation rows: "+", "-" and "Cap" are ordinary stops (cross clicks them, right moves from "+" to "-")
     steps(vm, &["menu,0", "sel,+"]);
     frames(vm, 4);
     let energy = |vm: &mut Vm| number(vm, "Character.idleEnergy").unwrap_or(f64::NAN);
     let start = energy(vm);
-    pad(vm, Pad::Dir('r'));
+    pad(vm, Pad::Activate);
     let added = energy(vm);
-    pad(vm, Pad::Dir('l'));
+    pad(vm, Pad::Dir('r'));
+    let on_minus = crate::focus::focused_label(vm);
+    pad(vm, Pad::Activate);
     let back = energy(vm);
-    pad(vm, Pad::Secondary);
-    let capped = energy(vm);
-    r.check("allocation row", added < start && (back - start).abs() < 1.0 && capped < added, format!("idle energy {start} -> + {added} -> - {back} -> Cap {capped}"));
+    r.check("allocation row", added < start && (back - start).abs() < 1.0 && on_minus.as_deref().map(str::trim) == Some("-"),
+        format!("idle energy {start} -> + {added} -> {on_minus:?} -> {back}"));
     // cursor memory: the selection comes back to the menu it left
     steps(vm, &["menu,0", "sel,+"]);
     frames(vm, 4);

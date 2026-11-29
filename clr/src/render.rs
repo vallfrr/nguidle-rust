@@ -416,6 +416,8 @@ impl Renderer {
             !vm.eng.desktop_layout.console_modal && !crate::save_slots::choosing_save(vm)
                 && !crate::input::offline_screen_visible(vm)
                 && active_in_hierarchy(&go_of(tr))
+                // the game hides a tooltip by parking it at (2000, 2000) with the text "Hi I am a dog": never pull it back
+                && crate::ui::xf(vm, tr).origin[0] < 1999.0
         }) {
             let mut x = view_xf(vm, &tooltip);
             let (mx, my) = vm.eng.mouse;

@@ -12,10 +12,10 @@ move / confirm / back / menu actions (see issue "web gamepad").
 
 | input | action |
 |---|---|
-| d-pad / left stick | move the selection; on an allocation row (+ / - / Cap) left = -, right = + |
+| d-pad / left stick | move the selection |
 | cross | press the selection (with no selection in a tutorial: go on); on an item, pick it up / put it down |
 | circle | back / clear the selection (in a tutorial: go back); with an item in hand: put it back where it was |
-| square | the game's right click; on an allocation row: Cap |
+| square | the game's right click |
 | triangle | show / hide the information of the selected controls (a toggle, stays while the selection moves) |
 | L tap / R tap | previous / next menu |
 | L held | the menu list (every menu at once, no scrollbar) |
@@ -172,7 +172,7 @@ PlayStation layout only for now; other consoles get their own sheet later.
 | d-pad / left stick | move the selection (left from the page reaches the player column) |
 | cross | press the selected control |
 | circle | back / close |
-| square | secondary action: the game's right click (equip, +10 zones...), "Cap" on allocation rows |
+| square | secondary action: the game's right click (equip, +10 zones...) |
 | triangle | show / hide the selected control's tooltip, docked in free space opposite the selection; on a number, open the amount pad |
 | L / R (tap) | previous / next menu |
 | L (hold) | the menu list replaces the player column; move the cursor with the d-pad or stick, release L to open the menu under it |
@@ -181,7 +181,7 @@ PlayStation layout only for now; other consoles get their own sheet later.
 | right stick | scroll the part under the selection (else the page's list) |
 
 Context rules (planned; only L / R, hold L, cross, circle, square and the scrolling are implemented):
-- **Allocation rows** (+ / - / Cap): left/right = - / +, holding repeats with acceleration, square = Cap, triangle = amount pad.
+- **Allocation rows** (+ / - / Cap): each button is an ordinary stop, selected and pressed with cross (maintainer, 28 Nov 2026).
 - **Adventure**: the four face buttons fire the four skills of the current page (Attacks, Defense, Special); SELECT switches
   page; left/right change zone.
 - **Inventory and loadouts**: cross picks up and drops (merge as in the game), square equips, triangle shows info, circle puts
