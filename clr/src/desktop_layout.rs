@@ -500,6 +500,20 @@ impl DesktopLayout {
         } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v, &views) {
             self.fit(vm, &page, v, &views, true, false);
         }
+        // where a page's bolt lands on top of one of the player column's on the seam between them, one is enough
+        let column_bolts: Vec<f32> = roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && left(*x) < 200.0)
+            .filter_map(|(_, bolt, x)| id(bolt).and_then(|k| self.rects.get(&k).copied()).or(Some(*x)))
+            .map(|x| { let (t, b) = vertical_bounds(x); (t + b) / 2.0 }).collect();
+        let mut bolts = vec![];
+        for (root, rx) in &page {
+            self.bolts_at_seam(root, *rx, &mut bolts);
+        }
+        for (bolt, at) in bolts {
+            let (t, b) = vertical_bounds(at);
+            if column_bolts.iter().any(|y| (y - (t + b) / 2.0).abs() < 30.0) {
+                self.banish(&bolt, at);
+            }
+        }
         // pop-ups stay centred on the rows shown
         if let Some((_, root, x)) = boxes {
             let lift = (600.0 - v) / 2.0;
@@ -560,6 +574,17 @@ impl DesktopLayout {
             out.extend(self.sel_with_text_where(&ch, cx, ok));
         }
         out
+    }
+
+    /// The page's bolts on its left edge (where it meets the player column).
+    fn bolts_at_seam(&self, tr: &Value, x: Xf, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name.starts_with("Middle Bolt")).unwrap_or(false) && left(cx) < 200.0 {
+                out.push((ch.clone(), cx));
+            }
+            self.bolts_at_seam(&ch, cx, out);
+        }
     }
 
     fn named_in(&self, page: &[(Value, Xf)], name: &str) -> Option<(Value, Xf)> {
@@ -716,6 +741,29 @@ impl DesktopLayout {
                     }
                     if let Some((values, _)) = self.named(&panel, px, "Rebirth Values") {
                         tidy(self, &values, 2);
+                    }
+                }
+            }
+        }
+        // Gold Diggers: nothing scrolls, the totals are one line
+        if let Some((menu, mx)) = self.named_in(page, "Gold Diggers Menu") {
+            self.no_block = true;
+            if let Some((info, _)) = self.named_in(page, "Bottom Panel").and_then(|(b, bx)| self.named(&b, bx, "Info Text")) {
+                tidy(self, &info, 5);
+            }
+            let _ = (menu, mx);
+        }
+        // Info 'n Stuff: when its text page is not the first one, the shop button leaves the middle (it would cover the text)
+        // and sits above Achievements, as wide as the other buttons
+        if let Some((menu, mx)) = self.named_in(page, "Info Menu + Controller") {
+            let first_page = self.named(&menu, mx, "Info Text").is_none_or(|(t, _)| text_of(&t).trim_start().starts_with("Hey Steam"));
+            if let (false, Some((shop, sx)), Some((first, fx))) = (first_page, self.named(&menu, mx, "Sellout Shop (console)"), self.named(&menu, mx, "Achievements")) {
+                let top = vertical_bounds(fx).0 - 50.0;
+                let (l, w) = (left(fx), width(fx));
+                self.map_rects(&shop, sx, &|r| { vertical(horizontal(r, l, w), top, 44.0) });
+                if let Some((t, _)) = self.named(&shop, sx, "Text") {
+                    if let Some(key) = id(&t) {
+                        self.relabel.insert(key, "4G's Sellout Shop".to_string());
                     }
                 }
             }
@@ -1481,6 +1529,14 @@ pub(crate) fn rebuild(vm: &mut Vm) {
     let mut desktop = std::mem::take(&mut vm.eng.desktop_layout);
     desktop.rebuild(vm);
     vm.eng.desktop_layout = desktop;
+}
+
+/// The text a node shows (its Text component's), empty when it has none.
+fn text_of(tr: &Value) -> String {
+    with_go(&go_of(tr), |g| g.comps.iter().find_map(|c| with_comp(c, |c| match &c.k {
+        CK::Text(t) if c.enabled => Some(t.text.clone()),
+        _ => None,
+    }).flatten())).flatten().unwrap_or_default()
 }
 
 fn id(tr: &Value) -> Option<usize> {

@@ -209,7 +209,11 @@ pub(crate) fn tidy_text(text: &mut String, mode: u8) {
             }
         }
     }
-    if mode >= 2 && mode != 4 {
+    if mode == 5 {
+        // three short lines become one line
+        *text = text.replace('\n', "      ");
+    }
+    if mode >= 2 && mode < 4 {
         let keep = if mode == 2 { "
 
 " } else { "
