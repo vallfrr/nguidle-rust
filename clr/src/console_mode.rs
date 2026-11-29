@@ -63,8 +63,16 @@ pub fn tooltips_on(vm: &Vm) -> bool {
 /// Where the pointer rests for the selection: on it, except in console mode with the information off (triangle), where the
 /// selection hovers nothing (no tooltip covers the screen) unless an item is carried.
 pub fn hover_point(vm: &Vm) -> Option<(f32, f32)> {
-    let quiet = vm.eng.console.as_ref().is_some_and(|c| !c.info && c.carrying.is_none());
+    // a challenge's description is shown by hovering it: the selection shows it before the second press asks to start
+    let quiet = vm.eng.console.as_ref().is_some_and(|c| !c.info && c.carrying.is_none()) && !focus_in_panel(vm, "Challenges Panel");
     if quiet { None } else { crate::focus::pointer(vm) }
+}
+
+/// Whether the selected control sits directly in the panel of this name.
+fn focus_in_panel(vm: &Vm, panel: &str) -> bool {
+    let tr = crate::unity::with_go(&vm.eng.focus, |g| g.transform.clone()).unwrap_or_default();
+    let parent = crate::unity::with_tr(&tr, |t| t.parent.clone()).unwrap_or_default();
+    !parent.is_null() && crate::unity::with_go(&crate::unity::go_of(&parent), |g| g.name == panel).unwrap_or(false)
 }
 
 /// Whether each menu remembers where the selection was (on unless the player switched it off).

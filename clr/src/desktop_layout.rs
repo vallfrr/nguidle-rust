@@ -33,6 +33,29 @@ pub struct DesktopLayout {
     canvas: Value,
     rects: FxMap<usize, Xf>,
     text_fit: HashSet<usize>,
+    /// texts shown with their blank lines tidied (see `tidy_text`), by node
+    tidy: FxMap<usize, u8>,
+    /// text shown instead of a node's own (a page button named by its number)
+    relabel: FxMap<usize, String>,
+    /// frames not drawn (a separator removed to win rows)
+    frameless: HashSet<usize>,
+    /// nodes that slide with the scrolled block of their page (a button that belongs to its content)
+    follow: Vec<&'static str>,
+    /// rows of the frames' top and bottom lines seen by the last rows_of walk (a gap holding one keeps room for it)
+    frame_edges: std::cell::RefCell<Vec<f32>>,
+    /// the scene's own rectangle of the scroll block (its children are placed relative to it)
+    holder: FxMap<usize, Xf>,
+    /// the page is drawn art: its rows are scaled evenly (nothing is trimmed) so texts stay on their art
+    uniform: bool,
+    /// the page has no scroll block (it is pressed to fit instead)
+    no_block: bool,
+    /// cell grids that may be shrunk (together, same factor) when the page does not fit, before anything scrolls
+    grids: Vec<Vec<(Value, Xf)>>,
+    grid_pending: bool,
+    /// scroll views whose bar is not shown (they still scroll)
+    quiet: Vec<&'static str>,
+    /// rows_of counts what is below the screen too (measuring a scroll view's content)
+    unclipped: std::cell::Cell<bool>,
 }
 
 /// Something that scrolls in console mode. `view` is on screen (x0, y0, x1, y1; rows, y down); `extra` rows are hidden
@@ -59,6 +82,8 @@ struct ScrollClip {
 struct ScrollBlock {
     node: Value,
     rect: Xf,
+    /// the node's own rectangle before `rect` (the bounds of its children) took its place
+    original: Xf,
     rows: Option<&'static str>,
     header: f32,
 }
@@ -80,6 +105,23 @@ impl ScrollRegion {
     }
 }
 
+/// Bounding box (x0, y0, x1, y1; rows, y down) of a group of cells.
+fn group_bounds(group: &[(Value, Xf)]) -> Option<[f32; 4]> {
+    group.iter().map(|(_, x)| { let (t, b) = vertical_bounds(*x); [left(*x), t, left(*x) + width(*x), b] })
+        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+}
+
+/// A scroll view shown by the page: its rows (y down) and how many of them its content really takes.
+#[derive(Clone)]
+struct ListSpan {
+    tr: Value,
+    top: f32,
+    bottom: f32,
+    real: f32,
+    /// the same without the view's height as a ceiling (a content longer than the view)
+    full: f32,
+}
+
 pub const COLUMN: usize = 2;
 pub const LIST: usize = 3;
 /// rows kept around content, between two contents, at the frame edges, and the shortest a scroll view gets
@@ -91,6 +133,10 @@ const SETTINGS_EDGE_GAP: f32 = 6.0;
 const LIST_MIN: f32 = 110.0;
 /// How short a game scroll view (a story, a log, a list) may be made before the rest of the page scrolls: a few lines of text.
 const LIST_FLOOR: f32 = 56.0;
+/// a scroll view with less than this to show is still this tall
+const LIST_MIN_REAL: f32 = 24.0;
+/// the smallest a cell grid is made (share of its size)
+const GRID_MIN: f32 = 0.56;
 /// Margin above and below the menu list shown by holding L.
 /// share of a page's rows that may be pressed together rather than scrolled
 const SQUEEZE: f32 = 0.12;
@@ -211,6 +257,18 @@ impl DesktopLayout {
         CONTENT_LEFT - self.shift
     }
 
+    pub(crate) fn tidy_mode(&self, tr: &Value) -> u8 {
+        id(tr).and_then(|key| self.tidy.get(&key).copied()).unwrap_or(0)
+    }
+
+    pub(crate) fn relabel(&self, tr: &Value) -> Option<&str> {
+        id(tr).and_then(|key| self.relabel.get(&key)).map(String::as_str)
+    }
+
+    pub(crate) fn frameless(&self, tr: &Value) -> bool {
+        id(tr).is_some_and(|key| self.frameless.contains(&key))
+    }
+
     pub(crate) fn fits_text(&self, tr: &Value) -> bool {
         id(tr).is_some_and(|key| self.text_fit.contains(&key))
     }
@@ -224,6 +282,16 @@ impl DesktopLayout {
         self.rects.clear();
         self.clips.clear();
         self.text_fit.clear();
+        self.tidy.clear();
+        self.relabel.clear();
+        self.frameless.clear();
+        self.follow.clear();
+        self.grids.clear();
+        self.quiet.clear();
+        self.holder.clear();
+        self.grid_pending = false;
+        self.no_block = false;
+        self.uniform = false;
         self.pans.clear();
         self.regions.clear();
     }
@@ -240,6 +308,16 @@ impl DesktopLayout {
         self.rects.clear();
         self.clips.clear();
         self.text_fit.clear();
+        self.tidy.clear();
+        self.relabel.clear();
+        self.frameless.clear();
+        self.follow.clear();
+        self.grids.clear();
+        self.quiet.clear();
+        self.holder.clear();
+        self.grid_pending = false;
+        self.no_block = false;
+        self.uniform = false;
         self.shift = 0.0;
         self.console_modal = false;
         let extra = self.width() - BASE;
@@ -411,18 +489,397 @@ impl DesktopLayout {
                 page.extend(children(r).into_iter().filter_map(|c| self.now(&c, x).filter(|cx| visible(*cx)).map(|cx| (c, cx))));
             }
         }
+        self.tune(vm, &page);
+        if std::env::var_os("NGU_TREE").is_some() {
+            eprintln!("[tree] ----");
+            for (r, x) in &page {
+                self.dump_tree(r, *x, 0);
+            }
+        }
         if let Some(panel) = crate::save_slots::steam_achievements_panel(vm) {
             let left = self.content_left();
             let at = horizontal(xf(vm, &panel), left, right - left);
             page.push((panel, at));
             self.fit(vm, &page, v, &views, false, false);
-        } else if v >= 599.5 || !self.fit_settings_columns(&page, v, &views) {
+        } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v, &views) {
             self.fit(vm, &page, v, &views, true, false);
+        }
+        // where a page's bolt lands on top of one of the player column's on the seam between them, one is enough
+        let column_bolts: Vec<f32> = roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && left(*x) < 200.0)
+            .filter_map(|(_, bolt, x)| id(bolt).and_then(|k| self.rects.get(&k).copied()).or(Some(*x)))
+            .map(|x| { let (t, b) = vertical_bounds(x); (t + b) / 2.0 }).collect();
+        let mut bolts = vec![];
+        for (root, rx) in &page {
+            self.bolts_at_seam(root, *rx, &mut bolts);
+        }
+        for (bolt, at) in bolts {
+            let (t, b) = vertical_bounds(at);
+            if column_bolts.iter().any(|y| (y - (t + b) / 2.0).abs() < 30.0) {
+                self.banish(&bolt, at);
+            }
         }
         // pop-ups stay centred on the rows shown
         if let Some((_, root, x)) = boxes {
             let lift = (600.0 - v) / 2.0;
             self.remap(root, *x, &move |y| y - lift, 0.0);
+        }
+    }
+
+    /// First descendant of `tr` with this name, with its rectangle as the layout holds it now.
+    fn named(&self, tr: &Value, x: Xf, name: &str) -> Option<(Value, Xf)> {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name == name).unwrap_or(false) {
+                return Some((ch, cx));
+            }
+            if let Some(found) = self.named(&ch, cx, name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn named_all(&self, tr: &Value, x: Xf, name: &str, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name == name).unwrap_or(false) {
+                out.push((ch.clone(), cx));
+            }
+            self.named_all(&ch, cx, name, out);
+        }
+    }
+
+    /// Nodes whose own text satisfies `ok`.
+    fn texts_where(&self, tr: &Value, x: Xf, ok: &dyn Fn(&str) -> bool, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            let hit = with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Text(t) if c.enabled && ok(&t.text))).unwrap_or(false))).unwrap_or(false);
+            if hit {
+                out.push((ch.clone(), cx));
+            }
+            self.texts_where(&ch, cx, ok, out);
+        }
+    }
+
+    /// Buttons whose label (a child text) satisfies `ok`.
+    fn sel_with_text_where(&self, tr: &Value, x: Xf, ok: &dyn Fn(&str) -> bool) -> Vec<(Value, Xf)> {
+        let mut out = vec![];
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            let is_button = with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
+            if is_button {
+                let mut labels = vec![];
+                self.texts_where(&ch, cx, ok, &mut labels);
+                if !labels.is_empty() {
+                    out.push((ch.clone(), cx));
+                    continue;
+                }
+            }
+            out.extend(self.sel_with_text_where(&ch, cx, ok));
+        }
+        out
+    }
+
+    /// The page's bolts on its left edge (where it meets the player column).
+    fn bolts_at_seam(&self, tr: &Value, x: Xf, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name.starts_with("Middle Bolt")).unwrap_or(false) && left(cx) < 200.0 {
+                out.push((ch.clone(), cx));
+            }
+            self.bolts_at_seam(&ch, cx, out);
+        }
+    }
+
+    fn named_in(&self, page: &[(Value, Xf)], name: &str) -> Option<(Value, Xf)> {
+        page.iter().find_map(|(root, x)| {
+            if with_go(&go_of(root), |g| g.name == name).unwrap_or(false) { Some((root.clone(), *x)) } else { self.named(root, *x, name) }
+        })
+    }
+
+    /// Drops the rectangles laid out for a subtree: it is placed again from its scene rectangles.
+    fn forget(&mut self, tr: &Value) {
+        if let Some(key) = id(tr) {
+            self.rects.remove(&key);
+        }
+        for ch in children(tr) {
+            self.forget(&ch);
+        }
+    }
+
+    /// Puts a subtree away (off the left edge: nothing measures it, nothing draws it on screen).
+    fn banish(&mut self, tr: &Value, x: Xf) {
+        self.map_rects(tr, x, &|r| horizontal(r, left(r) - 4000.0, width(r)));
+    }
+
+    /// Scales a subtree about a point (rows, y down): sizes and positions together, so a square stays a square.
+    fn scale_about(&mut self, tr: &Value, x: Xf, at: [f32; 2], k: f32) {
+        self.map_rects(tr, x, &|r| {
+            let (t, b) = vertical_bounds(r);
+            let moved = horizontal(r, at[0] + (left(r) - at[0]) * k, width(r) * k);
+            vertical(moved, at[1] + (t - at[1]) * k, (b - t) * k)
+        });
+    }
+
+    /// Scales a group of cells about the middle of its top edge.
+    fn scale_group(&mut self, group: &[(Value, Xf)], k: f32) {
+        let Some([x0, y0, x1, _]) = group_bounds(group) else { return };
+        for (tr, x) in group {
+            self.scale_about(tr, *x, [(x0 + x1) / 2.0, y0], k);
+        }
+    }
+
+    /// The rows a node's text really takes at its width (`tidy`: see `tidy_text`).
+    fn text_height(&self, vm: &Vm, tr: &Value, x: Xf, tidy: u8) -> Option<f32> {
+        let comp = with_go(&go_of(tr), |g| g.comps.iter().find(|c| with_comp(c, |c| c.enabled && matches!(c.k, CK::Text(_))).unwrap_or(false)).cloned()).flatten()?;
+        crate::render::measure_text(vm, &comp, Some(width(x)), tidy).map(|(_, h)| h)
+    }
+
+    /// Per-screen adjustments asked by the maintainer (28-29 Nov 2026), made on the page's presented rectangles before
+    /// it is fitted: parts that waste rows are tidied, tightened or put away. Everything is found by the game's own names.
+    fn tune(&mut self, vm: &Vm, page: &[(Value, Xf)]) {
+        self.grid_pending = true;
+        let tidy = |this: &mut Self, tr: &Value, mode: u8| {
+            if let Some(key) = id(tr) {
+                this.tidy.insert(key, mode);
+            }
+        };
+        // Basic Training: the help button belongs to the defense panel and slides with it
+        if self.named_in(page, "Train Attack Menu + Scripts").is_some() {
+            self.follow.push("WTF Button (2)");
+        }
+        // Time Machine: the title's parenthesis is dropped to give its rows back
+        if let (Some(_), Some((sub, x))) = (self.named_in(page, "Time Machine + Script"), self.named_in(page, "subtitle")) {
+            self.banish(&sub, x);
+        }
+        // Adventure: the two fighters' texts lose their blank lines and the picture is a little smaller (still square, centred)
+        if let Some((menu, mx)) = self.named_in(page, "Adventure Menu") {
+            for (parent, text) in [("Player Display", "Player"), ("Enemy Display", "Enemy")] {
+                if let Some((p, px)) = self.named(&menu, mx, parent) {
+                    if let Some((t, _)) = self.named(&p, px, text) {
+                        tidy(self, &t, 3);
+                    }
+                }
+            }
+            // each fighter's HP bar comes up under its text, and the picture (square, centred) starts at their top
+            for (parent, text, bar) in [("Player Display", "Player", "Character HP Bar"), ("Enemy Display", "Enemy", "Enemy HP Bar")] {
+                let Some((p, px)) = self.named(&menu, mx, parent) else { continue };
+                let (Some((t, tx)), Some((b, bx))) = (self.named(&p, px, text), self.named(&p, px, bar)) else { continue };
+                let Some(real) = self.text_height(vm, &t, tx, 3) else { continue };
+                let background = self.named(&b, bx, "Background").map_or(bx, |(_, x)| x);
+                let want = vertical_bounds(tx).0 + real + 8.0;
+                let dy = want - vertical_bounds(background).0;
+                if dy < 0.0 {
+                    self.map_rects(&b, bx, &|r| { let (t, bottom) = vertical_bounds(r); vertical(r, t + dy, bottom - t) });
+                }
+            }
+            if let Some((frame, fx)) = self.named(&menu, mx, "Adventure Enemy Frame") {
+                let (top, _) = vertical_bounds(fx);
+                let displays = self.named(&menu, mx, "Player Display").map_or(top, |(_, x)| vertical_bounds(x).0);
+                self.scale_about(&frame, fx, [left(fx) + width(fx) / 2.0, top], 0.75);
+                let shifted = self.now(&frame, &fx).unwrap_or(fx);
+                let down = (displays + 4.0) - vertical_bounds(shifted).0;
+                self.map_rects(&frame, shifted, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + down, b - t) });
+            }
+            self.quiet.push("Scroll Rect");
+        }
+        // Daily Spin: the box with its own bolts around the reward table is not drawn (the page's frame is enough), and no
+        // part scrolls: the table's rows are pressed together
+        if let Some((menu, mx)) = self.named_in(page, "Daily Spin Menu") {
+            let mut boxes = vec![];
+            self.named_all(&menu, mx, "Possible Rewards", &mut boxes);
+            for (node, _) in boxes.iter().filter(|(n, _)| framed(&go_of(n))) {
+                if let Some(key) = id(node) {
+                    self.frameless.insert(key);
+                }
+            }
+            self.no_block = true;
+        }
+        // 4G's Sellout Shop: the eight page buttons are two blocks of four, either side of the title; a bought item's name
+        // does not repeat "BOUGHT!"
+        if let (Some((buttons, bx)), Some((_, px))) = (self.named_in(page, "Buttons"), self.named_in(page, "Title Panel")) {
+            let mut all: Vec<(Value, Xf)> = children(&buttons).into_iter().filter_map(|n| self.now(&n, &bx).map(|x| (n, x))).collect();
+            if all.len() == 8 && self.named(&buttons, bx, "Boosts 1").is_some() {
+                all.sort_by(|a, b| left(a.1).total_cmp(&left(b.1)));
+                let (west, east) = all.split_at(4);
+                let top = vertical_bounds(px).0 + 14.0;
+                let first_row = all.iter().map(|(_, x)| vertical_bounds(*x).0).fold(f32::MAX, f32::min);
+                let (lx, rx) = (left(px) + 26.0, left(px) + width(px) - 26.0);
+                let west_left = west.iter().map(|(_, x)| left(*x)).fold(f32::MAX, f32::min);
+                let east_right = east.iter().map(|(_, x)| left(*x) + width(*x)).fold(f32::MIN, f32::max);
+                for (n, x) in west.iter().chain(east.iter()) {
+                    let to = if west.iter().any(|(m, _)| crate::unity::same(m, n)) { lx + left(*x) - west_left } else { rx - (east_right - left(*x)) };
+                    let dy = top - first_row;
+                    self.map_rects(n, *x, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, r.origin[0] * 0.0 + to + (left(r) - left(*x)), width(r)), t + dy, b - t) });
+                }
+            }
+            let mut names = vec![];
+            for (root, rx) in page {
+                self.named_all(root, *rx, "Item Info", &mut names);
+            }
+            for (n, _) in names {
+                tidy(self, &n, 4);
+            }
+        }
+        // Inventory: equipment and bag cells shrink together (the bag holds 60 cells a page: the game's own paging stays)
+        if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
+            if let Some((bag, bx)) = self.named(&menu, mx, "Inventory").and_then(|(b, x)| self.named(&b, x, "Inventory")) {
+                let slots: Vec<(Value, Xf)> = children(&bag).into_iter().filter_map(|n| {
+                    let at = self.now(&n, &bx)?;
+                    (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && visible(at)).then_some((n, at))
+                }).collect();
+                self.grids.push(slots);
+            }
+        }
+        // Rebirth: the "Your NUMBER will be" line follows the list of bonuses (one blank line), whatever its length
+        if let Some((panel, px)) = self.named_in(page, "Display Panel") {
+            if let (Some((info, ix)), Some((diff, dx))) = (self.named(&panel, px, "Rebirth Info"), self.named(&panel, px, "Rebirth Difference")) {
+                if let Some(real) = self.text_height(vm, &info, ix, 2) {
+                    let want = vertical_bounds(ix).0 + real + 16.0;
+                    let dy = want - vertical_bounds(dx).0;
+                    if dy < 0.0 {
+                        self.map_rects(&diff, dx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+                    }
+                    for node in [&info, &diff] {
+                        tidy(self, node, 2);
+                    }
+                    if let Some((values, _)) = self.named(&panel, px, "Rebirth Values") {
+                        tidy(self, &values, 2);
+                    }
+                }
+            }
+        }
+        // Gold Diggers: nothing scrolls, the totals are one line
+        if let Some((menu, mx)) = self.named_in(page, "Gold Diggers Menu") {
+            self.no_block = true;
+            if let Some((info, _)) = self.named_in(page, "Bottom Panel").and_then(|(b, bx)| self.named(&b, bx, "Info Text")) {
+                tidy(self, &info, 5);
+            }
+            let _ = (menu, mx);
+        }
+        // Info 'n Stuff: when its text page is not the first one, the shop button leaves the middle (it would cover the text)
+        // and sits above Achievements, as wide as the other buttons
+        if let Some((menu, mx)) = self.named_in(page, "Info Menu + Controller") {
+            let first_page = self.named(&menu, mx, "Info Text").is_none_or(|(t, _)| text_of(&t).trim_start().starts_with("Hey Steam"));
+            if let (false, Some((shop, sx)), Some((_, fx))) = (first_page, self.named(&menu, mx, "Sellout Shop (console)"), self.named(&menu, mx, "Achievements")) {
+                let top = vertical_bounds(fx).0 - 50.0;
+                let (l, w) = (left(fx), width(fx));
+                self.map_rects(&shop, sx, &|r| { vertical(horizontal(r, l, w), top, 44.0) });
+                if let Some((t, _)) = self.named(&shop, sx, "Text") {
+                    if let Some(key) = id(&t) {
+                        self.relabel.insert(key, "4G's Sellout Shop".to_string());
+                    }
+                }
+            }
+        }
+        // Bestiary: the list's caption is dropped (the arrows say it)
+        if let Some((menu, mx)) = self.named_in(page, "Bestiary Menu") {
+            let mut caption = vec![];
+            self.texts_where(&menu, mx, &|t| t.trim() == "Enemy List", &mut caption);
+            for (node, at) in caption {
+                self.banish(&node, at);
+            }
+        }
+        // Bottomless Pit: the page is a painting, its texts must stay on it
+        if self.named_in(page, "Pit Image").is_some() {
+            self.uniform = true;
+            self.no_block = true;
+        }
+        // Yggdrasil: the "only use poop on max tier fruit" box moves up to the right of the three page buttons, which gives
+        // the rows below back to the fruits
+        if let Some((menu, mx)) = self.named_in(page, "Yggdrasil, The World Tree") {
+            if let (Some((toggle, tx)), Some((_, px))) = (self.named(&menu, mx, "Use Poop on Max Tier"), self.named(&menu, mx, "Page 3")) {
+                let want_left = left(mx) + width(mx) - 14.0 - 245.0;
+                let (dx, dy) = (want_left - left(tx), vertical_bounds(px).0 + 2.0 - vertical_bounds(tx).0);
+                self.map_rects(&toggle, tx, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, left(r) + dx, width(r)), t + dy, b - t) });
+            }
+        }
+        // every cell grid may shrink (before anything scrolls) when its page does not fit
+        for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
+            let mut found = vec![];
+            for (root, rx) in page {
+                self.named_all(root, *rx, name, &mut found);
+            }
+            for (grid, gx) in found {
+                let cells: Vec<(Value, Xf)> = children(&grid).into_iter().filter_map(|n| {
+                    let at = self.now(&n, &gx)?;
+                    (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+                }).collect();
+                if cells.len() >= 8 {
+                    self.grids.push(cells);
+                }
+            }
+        }
+        // Settings: the PC resolution buttons mean nothing on a console
+        if let Some((menu, mx)) = self.named_in(page, "Settings Menu") {
+            let mut texts = vec![];
+            self.texts_where(&menu, mx, &|t| t.trim() == "Resolutions" || t.trim().split(" * ").count() == 2 && t.trim().split(" * ").all(|n| n.parse::<u32>().is_ok()), &mut texts);
+            for (node, at) in texts {
+                // a button's label takes the button with it
+                let button = with_go(&go_of(&node), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
+                if !button {
+                    self.banish(&node, at);
+                }
+            }
+            for (node, at) in self.sel_with_text_where(&menu, mx, &|t| t.trim().split(" * ").count() == 2 && t.trim().split(" * ").all(|n| n.parse::<u32>().is_ok())) {
+                self.banish(&node, at);
+            }
+        }
+        // Challenges: no line between the title and the current challenge
+        if let Some((menu, mx)) = self.named_in(page, "Challenges Menu") {
+            if let Some((info, _)) = self.named(&menu, mx, "Current Challenge Info") {
+                if let Some(key) = id(&info) {
+                    self.frameless.insert(key);
+                }
+            }
+            for bolt in ["Middle Bolt (2)", "Middle Bolt (3)"] {
+                if let Some((node, at)) = self.named(&menu, mx, bolt) {
+                    self.banish(&node, at);
+                }
+            }
+        }
+        // Achievements: the page buttons carry the numbers of their pages
+        if let Some((menu, mx)) = self.named_in(page, "Achievements Menu") {
+            for (button, label) in [("Page 1", "Page 1"), ("Page 2", "Page 2")] {
+                if let Some((b, bx)) = self.named(&menu, mx, button) {
+                    if let Some((t, _)) = self.named(&b, bx, "Text") {
+                        if let Some(key) = id(&t) {
+                            self.relabel.insert(key, label.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Debug (NGU_TREE): the visible nodes of a page with their rows (y down), x range and what they hold.
+    fn dump_tree(&self, tr: &Value, x: Xf, depth: usize) {
+        let go = go_of(tr);
+        let Some((name, comps)) = with_go(&go, |g| (g.active && !g.port_hidden).then(|| (g.name.clone(), g.comps.clone()))).flatten() else { return };
+        let (t, b) = vertical_bounds(x);
+        let mut kinds = String::new();
+        for c in &comps {
+            with_comp(c, |k| {
+                if !k.enabled { return; }
+                match &k.k {
+                    CK::Text(tx) => kinds += &format!(" T{:?}", tx.text.chars().take(22).collect::<String>()),
+                    CK::Sel(s) if s.kind == SelKind::Scrollbar => kinds += " BAR",
+                    CK::Sel(_) => kinds += " SEL",
+                    CK::Image(i) if i.typ == 1 => kinds += " FRAME",
+                    CK::Image(_) | CK::RawImage(_) => kinds += " IMG",
+                    CK::ScrollRect { .. } => kinds += " SCROLL",
+                    CK::Layout { kind, .. } => kinds += &format!(" {kind}"),
+                    _ => {}
+                }
+            });
+        }
+        if x.w * x.scale[0].abs() > 0.5 || b - t > 0.5 {
+            eprintln!("[tree] {}{} y{:.0}-{:.0} x{:.0}+{:.0}{}", " ".repeat(depth), name, t, b, left(x), width(x), kinds);
+        }
+        for ch in children(tr) {
+            if let Some(cx) = self.now(&ch, &x) {
+                self.dump_tree(&ch, cx, depth + 1);
+            }
         }
     }
 
@@ -479,13 +936,16 @@ impl DesktopLayout {
         if extra + native_range <= 0.01 {
             return;
         }
+        if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+            eprintln!("[fit] region view {view:?} extra {extra:.0} native {native_range:.0} bar {bar:?}");
+        }
         if bar[3] > bar[1] {
             self.regions.push(ScrollRegion { key, owner, view, extra, native, native_range, native_off, track: bar, content: content.max(1.0) });
         }
     }
 
     /// Settings columns are independent: a button in one column does not occupy a blank row in its neighbours.
-    fn fit_settings_columns(&mut self, page: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>) -> bool {
+    fn fit_settings_columns(&mut self, vm: &Vm, page: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>) -> bool {
         let Some((menu, x)) = page.iter().find_map(|(root, rect)| {
             std::iter::once((root.clone(), *rect))
                 .chain(children(root).into_iter().filter_map(|child| self.now(&child, rect).map(|at| (child, at))))
@@ -504,14 +964,14 @@ impl DesktopLayout {
             let (top, bottom) = vertical_bounds(at);
             let mut solid = Vec::new();
             let mut lists = Vec::new();
-            self.rows_of(&child, at, views, &mut solid, &mut lists);
+            self.rows_of(vm, &child, at, views, &mut solid, &mut lists);
             if !lists.is_empty() || bottom - top <= overflow {
                 return false;
             }
             let runs = row_runs([top, bottom], &solid, &lists);
             let mut sizes: Vec<_> = runs.iter().map(|(_, a, b)| b - a).collect();
             let mut remaining = overflow;
-            trim_rows(&runs, &mut sizes, &mut remaining, [top, bottom], SETTINGS_EDGE_GAP);
+            trim_rows(&runs, &mut sizes, &vec![0.0; runs.len()], &vec![0; runs.len()], false, &mut remaining, [top, bottom], SETTINGS_EDGE_GAP);
             if remaining > 0.01 {
                 let available = bottom - top - overflow + remaining;
                 if remaining > available * SQUEEZE {
@@ -540,85 +1000,143 @@ impl DesktopLayout {
 
     /// Fits the static layout first and hands any scrolling to a single authored block. `squash`: what still does not fit
     /// is shrunk to the rows shown (the player column, whose buttons must all stay on screen) instead of scrolling.
-    fn fit(&mut self, vm: &Vm, parts: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>, allow_scroll: bool, squash: bool) {
-        let block = allow_scroll.then(|| self.scroll_block(vm, parts, views, target)).flatten();
+    fn fit(&mut self, vm: &Vm, parts: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>, allow_scroll: bool, _squash: bool) {
+        let block = (allow_scroll && !self.no_block).then(|| self.scroll_block(vm, parts, views, target)).flatten();
         let chosen: FxMap<_, _> = block.iter().map(|block| {
             let key = id(&block.node).unwrap();
+            self.holder.insert(key, block.original);
             self.rects.insert(key, block.rect);
             (key, views.get(&key).cloned().unwrap_or_default())
         }).collect();
         let (mut solid, mut lists) = (vec![], vec![]);
+        self.frame_edges.borrow_mut().clear();
         for (tr, x) in parts {
-            self.rows_of(tr, *x, &chosen, &mut solid, &mut lists);
+            self.rows_of(vm, tr, *x, &chosen, &mut solid, &mut lists);
         }
         let runs = row_runs([0.0, 600.0], &solid, &lists);
+        let floors = list_floors(&runs, &lists);
+        let borders = border_gaps(&runs, &self.frame_edges.borrow());
         let mut need = (600.0 - target).max(0.0);
         let mut size: Vec<f32> = runs.iter().map(|r| r.2 - r.1).collect();
-        trim_rows(&runs, &mut size, &mut need, [0.0, 600.0], EDGE_GAP);
+        if self.uniform {
+            let k = target / 600.0;
+            size.iter_mut().for_each(|s| *s *= k);
+            need = 0.0;
+        }
+        trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], EDGE_GAP);
         if need > 0.01 && need <= 2.0 * EDGE_GAP {
             // a few pixels short: the margins at the frame edges give them up before anything scrolls
-            trim_rows(&runs, &mut size, &mut need, [0.0, 600.0], 2.0);
+            trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], 2.0);
         }
+        if need > 0.01 && self.grid_pending && !self.grids.is_empty() {
+            // cells are made smaller (together, as a whole row of squares) before anything scrolls: the game's lists keep
+            // every item, and the touch targets keep their proportions
+            // the rows the groups span together (groups side by side or stacked count for what they cover once)
+            let mut spans: Vec<(f32, f32)> = self.grids.iter().filter_map(|group| group_bounds(group).map(|b| (b[1], b[3]))).collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut rows = 0.0;
+            let mut reach = f32::MIN;
+            for (a, b) in spans {
+                rows += (b - a.max(reach)).max(0.0);
+                reach = reach.max(b);
+            }
+            let k = ((rows - need - 6.0) / rows.max(1.0)).clamp(GRID_MIN, 1.0);
+            self.grid_pending = false;
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] grids {} rows {rows:.0} need {need:.0} k {k:.2}", self.grids.len());
+            }
+            if k < 0.999 {
+                for group in self.grids.clone() {
+                    self.scale_group(&group, k);
+                }
+                return self.fit(vm, parts, target, views, allow_scroll, _squash);
+            }
+        }
+        trim_rows(&runs, &mut size, &floors, &borders, true, &mut need, [0.0, 600.0], EDGE_GAP);
         let total: f32 = size.iter().sum();
-        if squash && need > 0.01 {
+        // what still does not fit once the gaps and the scroll views are trimmed: the page is never scrolled as a whole
+        // (frames and bolts stay put), so the rows are pressed together as a last resort
+        if need > 0.01 {
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] PRESSED: {need:.0} rows short");
+            }
             let k = target / total.max(1.0);
             size.iter_mut().for_each(|s| *s *= k);
         }
         let total: f32 = size.iter().sum();
-        // what still does not fit once the gaps are trimmed is never squashed (that would shrink buttons and texts, and
-        // break the game's proportions): the whole part scrolls instead, with the right stick or its scrollbar
-        let overflow = (total - target).max(0.0);
-        let whole = (overflow > 0.5).then(|| {
-            let key = id(&parts.first()?.0)?;
-            let (x0, x1) = parts.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, x)| (a.min(left(*x)), b.max(left(*x) + width(*x))));
-            Some((key, self.pan(key, overflow), x0.max(0.0), x1.min(self.width())))
-        }).flatten();
-        let pan = whole.map_or(0.0, |(_, pan, _, _)| pan);
-        let map = row_map(&runs, &size, 0.0, -pan);
+        let pressed = need > 0.01;
+        let map = row_map(&runs, &size, 0.0, 0.0);
         if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
-            eprintln!("[fit] target {target} remaining {need} overflow {overflow} runs {:?} map {:?}", runs.iter().zip(&size).map(|(r, s)| (r.0, r.1 as i32, r.2 as i32, *s as i32)).collect::<Vec<_>>(), map);
-        }
-        if let Some((key, _, x0, x1)) = whole {
-            let bar = [x1 - 16.0, 8.0, x1 - 6.0, target - 8.0];
-            self.region(key, key, [x0, 0.0, x1, target], overflow, Value::Null, 0.0, 0.0, bar, total);
+            eprintln!("[fit] target {target} remaining {need} total {total} runs {:?} map {:?}", runs.iter().zip(&size).map(|(r, s)| (r.0, r.1 as i32, r.2 as i32, *s as i32)).collect::<Vec<_>>(), map);
         }
         let f = move |y: f32| piecewise(y, &map);
         // scroll views: shortened, their contents slide under them
         let mut inner = FxMap::default();
         let rows = block.as_ref().and_then(|block| block.rows);
-        for (vp, a, b) in &lists {
-            let k = id(vp).unwrap_or(0);
-            let shown = f(*b) - f(*a);
-            let extra = (b - a - shown).max(0.0);
+        for list in &lists {
+            let k = id(&list.tr).unwrap_or(0);
+            let shown = f(list.bottom) - f(list.top);
+            let extra = (list.real.min(list.bottom - list.top) - shown).max(0.0);
             inner.insert(k, (self.pan(k, extra), rows));
         }
-        let edges = if squash && need > 0.01 { 0.0 } else { 60.0 };
+        let edges = if pressed { 0.0 } else { 60.0 };
+        let followed: Vec<(Value, Xf)> = self.follow.iter().filter_map(|name| self.named_in(parts, name)).collect();
         for (tr, x) in parts {
             self.remap_fit(tr, *x, &f, &inner, edges);
         }
-        for (vp, a, b) in lists {
+        if let (Some(list), true) = (lists.first().filter(|_| block.is_some()), !self.follow.is_empty()) {
+            // what belongs to the scrolled content slides with it (as rigidly as the content), and is put away once it
+            // leaves the shown part
+            let pan = id(&list.tr).and_then(|k| inner.get(&k)).map_or(0.0, |p| p.0);
+            let (shown_top, shown_bottom) = (f(list.top), f(list.bottom));
+            let dy = shown_top - list.top - pan;
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] follow {} dy {dy:.1} shown {shown_top:.1}-{shown_bottom:.1}", followed.len());
+            }
+            for (node, at) in followed {
+                let (t, b) = vertical_bounds(at);
+                self.forget(&node);
+                if t + dy < shown_top || b + dy > shown_bottom {
+                    self.banish(&node, at);
+                } else {
+                    self.map_rects(&node, at, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+                }
+            }
+        }
+        for ListSpan { tr: vp, top: a, bottom: b, real, full } in lists {
             let k = id(&vp).unwrap_or(0);
             let (t, e) = (f(a), f(b));
-            let extra = (b - a - (e - t)).max(0.0);
+            let extra = (real.min(b - a) - (e - t)).max(0.0);
             let Some(x) = self.rects.get(&k).copied() else { continue };
             let (x0, x1) = (left(x), left(x) + width(x));
             let comp = chosen.get(&k).cloned().unwrap_or_default();
             let (range, off) = native_scroll(vm, &comp);
+            // what the game's content makes scrollable beyond what it really holds (blank rows) is not scrolled
+            let range = range.min((full - (b - a)).max(0.0));
             if extra + range > 0.01 {
                 let has_frame = framed(&go_of(&vp));
-                let inset = if has_frame { 5.0 } else { 0.0 };
                 let header = block.as_ref().map_or(0.0, |block| block.header);
                 let start = t + header;
-                // Framed blocks need room for their corner bolts as well as their straight edges.
-                // An unframed Unity viewport may still extend to the outside edge of the page frame.
-                let clearance = if has_frame { 18.0 } else { 8.0 };
-                let bar_right = (x1 - clearance).min(self.width() - 14.0);
-                let bar = [bar_right - 10.0, (start + 4.0).max(t + clearance), bar_right, e - clearance];
-                // the frame inset only applies to the top and bottom: the game's own texts start at the viewport's left edge
-                let clip = [x0, start, bar[0] - 2.0, e - inset];
+                let (bar, clip) = if self.console_modal {
+                    // story screens (welcome back...): the bar stays inside the text zone, as the maintainer approved it
+                    let inset = if has_frame { 5.0 } else { 0.0 };
+                    let clearance = if has_frame { 18.0 } else { 8.0 };
+                    let bar_right = (x1 - clearance).min(self.width() - 14.0);
+                    let bar = [bar_right - 10.0, (start + 4.0).max(t + clearance), bar_right, e - clearance];
+                    (bar, [x0, start, bar[0] - 2.0, e - inset])
+                } else {
+                    // the scrolled part ends at the frame's inner edge; its bar sits in the frame line, at the far right
+                    let inset = if has_frame { 8.0 } else { 0.0 };
+                    let bar_right = (x1 - 2.0).min(self.width() - 3.0);
+                    let bar = [bar_right - 8.0, (start + 4.0).max(t + 14.0), bar_right, e - 14.0];
+                    // only the top and bottom take the frame's inset: the game's own texts start at the viewport's left edge
+                    (bar, [x0, start, (x1 - inset).min(self.width() - inset), e - inset])
+                };
+                let inset = if has_frame { if self.console_modal { 5.0 } else { 8.0 } } else { 0.0 };
+                let bar = if with_go(&go_of(&vp), |g| self.quiet.contains(&g.name.as_str())).unwrap_or(false) { [-100.0, 0.0, -90.0, 10.0] } else { bar };
                 self.reserve_scrollbar_gutter(&vp, x, rows, clip[0], clip[2]);
                 self.clips.insert(k, ScrollClip { bounds: clip, rows });
-                self.region(k, k, clip, extra, comp, range, off, bar, b - a + range - header - inset);
+                self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range - header - inset);
             }
         }
     }
@@ -661,10 +1179,13 @@ impl DesktopLayout {
             if !visible(at) {
                 continue;
             }
-            let rows = (parent == "Contents" && name == "Defense Panel").then_some("Defense (");
-            let named = rows.is_some() || BLOCKS.contains(&(parent.as_str(), name.as_str()));
+            let rows: Option<&'static str> = None;
+            // Basic Training: attack and defense skills scroll together, inside the frame that holds them
+            let training = parent == "Train Attack Menu + Scripts" && name == "Contents";
+            let named = training || BLOCKS.contains(&(parent.as_str(), name.as_str()));
             // The bag holder has a placeholder rectangle. Its slot grid defines the actual viewport.
-            let at = if named && rows.is_none() && name != "Settings Panel 3" {
+            let original = at;
+            let at = if named && !training && name != "Settings Panel 3" {
                 self.bounds_of_children(&node, at, None).unwrap_or(at)
             } else { at };
             let (top, bottom) = vertical_bounds(at);
@@ -680,7 +1201,7 @@ impl DesktopLayout {
                 if best.as_ref().is_none_or(|(old, _)| score > *old) {
                     let header = rows.and_then(|prefix| self.bounds_of_children(&node, at, Some(prefix)))
                         .map_or(0.0, |first| (vertical_bounds(first).0 - top).max(0.0));
-                    best = Some((score, ScrollBlock { node: node.clone(), rect: at, rows, header }));
+                    best = Some((score, ScrollBlock { node: node.clone(), rect: at, original, rows, header }));
                 }
             }
             if !native || name == "Train Attack Menu + Scripts" {
@@ -711,30 +1232,41 @@ impl DesktopLayout {
     }
 
     /// Rows taken by visible content (texts, controls, pictures) and by the scroll views the game shows, below `tr`.
-    fn rows_of(&self, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<(Value, f32, f32)>) {
+    /// Texts count for their real lines, not for the rectangle the scene authored (a 95-row box for three lines).
+    /// A scroll view carries the rows its content really takes (`real`).
+    fn rows_of(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<ListSpan>) {
         let go = go_of(tr);
         let Some(comps) = with_go(&go, |g| (g.active && !g.port_hidden).then(|| g.comps.clone())).flatten() else { return };
         let h = x.h * x.scale[1].abs();
         let top = 600.0 - (x.origin[1] + (1.0 - x.pivot[1]) * h);
         let (l, w) = (left(x), width(x));
-        if top >= 600.0 || top + h <= 0.0 || l >= self.width() || l + w <= 0.0 {
+        if (top >= 600.0 && !self.unclipped.get()) || top + h <= 0.0 || l >= self.width() || l + w <= 0.0 {
             return;
         }
         if views.contains_key(&id(tr).unwrap_or(0)) && h > LIST_MIN {
-            lists.push((tr.clone(), top, top + h));
+            let full = self.content_rows(vm, tr, x, views).unwrap_or(h);
+            let real = full.min(h);
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] list {} {:.0}-{:.0} real {real:.0}", with_go(&go, |g| g.name.clone()).unwrap_or_default(), top, top + h);
+            }
+            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full });
             return;
         }
         let mut content = false;
+        let mut text = None;
+        let mut slider = false;
         for c in &comps {
             let stop = with_comp(c, |k| {
                 if !k.enabled {
                     return false;
                 }
                 match &k.k {
-                    CK::Text(t) => content |= !t.text.trim().is_empty(),
+                    CK::Text(t) => if !t.text.trim().is_empty() { content = true; text = Some((c.clone(), t.align)); },
                     CK::Sel(s) if s.kind == SelKind::Scrollbar => return true,
-                    CK::Sel(_) => content = true,
-                    CK::Image(i) | CK::RawImage(i) => content |= i.typ != 1 && i.color[3] > 0.01 && w > 0.5 && h > 0.5,
+                    // a slider's own rectangle is a hit area: what it shows is its background
+                    CK::Sel(s) if s.kind == SelKind::Slider => slider = true,
+                    CK::Sel(_) => { content = true; text = None; }
+                    CK::Image(i) | CK::RawImage(i) => if i.typ != 1 && i.color[3] > 0.01 && w > 0.5 && h > 0.5 { content = true; text = None; },
                     _ => {}
                 }
                 false
@@ -743,17 +1275,83 @@ impl DesktopLayout {
                 return;
             }
         }
-        if content && h < 560.0 {
-            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
-                eprintln!("[fit] solid {:.0}-{:.0} {}", top, top + h, with_go(&go, |g| g.name.clone()).unwrap_or_default());
+        if slider {
+            if let Some(bg) = children(tr).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Background").unwrap_or(false)) {
+                if let Some(bx) = self.now(&bg, &x) {
+                    let (bt, bb) = vertical_bounds(bx);
+                    solid.push((bt - PAD, bb + PAD));
+                }
             }
-            solid.push((top - PAD, top + h + PAD));
         }
+        // the bolts on the frame lines are decoration centred on them: they follow their line and never hold rows apart
+        if frame_corner(&go) {
+            content = false;
+        }
+        if h > 40.0 && w > 80.0 && framed(&go) {
+            let mut edges = self.frame_edges.borrow_mut();
+            edges.push(top);
+            edges.push(top + h);
+        }
+        if content {
+            let (mut a, mut b) = (top, top + h);
+            if let Some((comp, align)) = text {
+                // a lone text takes its real lines, placed as its anchor puts them in the rectangle
+                if let Some((_, real)) = crate::render::measure_text(vm, &comp, Some(w), id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
+                    if real + 1.0 < h {
+                        let slack = h - real;
+                        a = top + slack * (align / 3) as f32 / 2.0;
+                        b = a + real;
+                    }
+                }
+            }
+            if b - a >= 560.0 {
+                // a picture or a frame as tall as the page is not content to keep rows for
+                return self.rows_children(vm, tr, x, views, solid, lists);
+            }
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
+                eprintln!("[fit] solid {:.0}-{:.0} {}", a, b, with_go(&go, |g| g.name.clone()).unwrap_or_default());
+            }
+            solid.push((a - PAD, b + PAD));
+        }
+        self.rows_children(vm, tr, x, views, solid, lists);
+    }
+
+    fn rows_children(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<ListSpan>) {
         for ch in children(tr) {
             if let Some(cx) = self.now(&ch, &x) {
-                self.rows_of(&ch, cx, views, solid, lists);
+                self.rows_of(vm, &ch, cx, views, solid, lists);
             }
         }
+    }
+
+    /// How many rows (from the top of `tr`) the content of a scroll view really takes: the lowest bottom of what it holds,
+    /// the scroll view's own contents seen at their scroll position zero.
+    fn content_rows(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>) -> Option<f32> {
+        let mut solid = vec![];
+        let mut lists = vec![];
+        let none = FxMap::default();
+        let _ = views;
+        let top = vertical_bounds(x).0;
+        // the viewport's content: the scroll rect's content transform (slid up by its offset) else the children
+        let content = views.get(&id(tr)?).and_then(|comp| with_comp(comp, |c| match &c.k {
+            CK::ScrollRect { content, .. } => Some(content.clone()),
+            _ => None,
+        }).flatten());
+        let (node, at, shift) = match content {
+            Some(c) if !c.is_null() => {
+                let cx = xf(vm, &c);
+                let (ct, _) = vertical_bounds(cx);
+                (c, cx, top - ct)
+            }
+            _ => (tr.clone(), self.holder.get(&id(tr)?).copied().unwrap_or(x), 0.0),
+        };
+        self.unclipped.set(true);
+        self.rows_of(vm, &node, at, &none, &mut solid, &mut lists);
+        self.unclipped.set(false);
+        let bottom = solid.iter().map(|s| s.1).chain(lists.iter().map(|l| l.bottom)).fold(f32::MIN, f32::max);
+        // a framed box also needs its bottom line (8 rows) and a margin
+        let margin = if framed(&go_of(tr)) { 12.0 } else { 2.0 };
+        (bottom > f32::MIN).then(|| (bottom + shift - top + margin).max(0.0))
     }
 
     /// The bolts on the frame's top and bottom edges at the player column's side follow the frame edge (L held: the column
@@ -964,6 +1562,14 @@ pub(crate) fn rebuild(vm: &mut Vm) {
     vm.eng.desktop_layout = desktop;
 }
 
+/// The text a node shows (its Text component's), empty when it has none.
+fn text_of(tr: &Value) -> String {
+    with_go(&go_of(tr), |g| g.comps.iter().find_map(|c| with_comp(c, |c| match &c.k {
+        CK::Text(t) if c.enabled => Some(t.text.clone()),
+        _ => None,
+    }).flatten())).flatten().unwrap_or_default()
+}
+
 fn id(tr: &Value) -> Option<usize> {
     match tr {
         Value::Obj(o) => Some(Rc::as_ptr(o) as usize),
@@ -1000,7 +1606,6 @@ fn horizontal(mut x: Xf, left: f32, w: f32) -> Xf {
 }
 
 /// Piecewise-linear map of rows: (from, to) pairs; past the last pair rows shift.
-
 fn piecewise(y: f32, map: &[(f32, f32)]) -> f32 {
     for w in map.windows(2) {
         let ((a0, b0), (a1, b1)) = (w[0], w[1]);
@@ -1019,10 +1624,10 @@ enum RowKind {
     Gap,
 }
 
-fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)]) -> Vec<(RowKind, f32, f32)> {
+fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[ListSpan]) -> Vec<(RowKind, f32, f32)> {
     let [start, end] = bounds;
     let mut cuts = vec![start, end];
-    for (a, b) in solid.iter().copied().chain(lists.iter().map(|(_, a, b)| (*a, *b))) {
+    for (a, b) in solid.iter().copied().chain(lists.iter().map(|l| (l.top, l.bottom))) {
         cuts.extend([a.clamp(start, end), b.clamp(start, end)]);
     }
     cuts.sort_by(f32::total_cmp);
@@ -1033,7 +1638,7 @@ fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)])
         let middle = (a + b) / 2.0;
         let kind = if solid.iter().any(|&(s, e)| s <= middle && middle < e) {
             RowKind::Content
-        } else if lists.iter().any(|&(_, s, e)| s <= middle && middle < e) {
+        } else if lists.iter().any(|l| l.top <= middle && middle < l.bottom) {
             RowKind::List
         } else {
             RowKind::Gap
@@ -1046,21 +1651,51 @@ fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)])
     runs
 }
 
-fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], need: &mut f32, [start, end]: [f32; 2], edge_gap: f32) {
-    for (kind, minimum) in [(RowKind::Gap, GAP), (RowKind::Gap, TIGHT_GAP), (RowKind::List, LIST_FLOOR)] {
+/// The least a scroll view's run may be pressed to without hiding anything: what its content really takes.
+fn list_floors(runs: &[(RowKind, f32, f32)], lists: &[ListSpan]) -> Vec<f32> {
+    runs.iter().map(|&(kind, a, b)| {
+        if kind != RowKind::List { return 0.0; }
+        // a list may start above its run (solid rows lie over its first rows): those rows are not the run's to give
+        let real = lists.iter().filter(|l| l.top < b - 0.5 && l.bottom > a + 0.5).map(|l| l.real - (a - l.top).max(0.0)).fold(0.0, f32::max);
+        real.max(LIST_MIN_REAL).min(b - a)
+    }).collect()
+}
+
+/// How many frame lines (the top or bottom of a box) lie in each gap run: lines closer than a frame's thickness are one.
+fn border_gaps(runs: &[(RowKind, f32, f32)], edges: &[f32]) -> Vec<u8> {
+    runs.iter().map(|&(kind, a, b)| {
+        if kind != RowKind::Gap { return 0; }
+        let mut inside: Vec<f32> = edges.iter().copied().filter(|e| *e >= a - 4.0 && *e <= b + 4.0).collect();
+        inside.sort_by(f32::total_cmp);
+        inside.dedup_by(|x, y| (*x - *y).abs() < 12.0);
+        inside.len() as u8
+    }).collect()
+}
+
+/// `scroll`: only the last stage (scroll views pressed down to a few lines, their content scrolling inside) instead of the
+/// first three.
+fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], floors: &[f32], borders: &[u8], scroll: bool, need: &mut f32, [start, end]: [f32; 2], edge_gap: f32) {
+    // gaps first, then the scroll views down to what they really hold, then the gaps again down to a few rows, then
+    // (scrolling inside) the scroll views down to a few lines
+    let stages = [(RowKind::Gap, GAP, false), (RowKind::List, 0.0, true), (RowKind::Gap, TIGHT_GAP, false), (RowKind::List, LIST_FLOOR, false)];
+    for &(kind, minimum, real) in if scroll { &stages[3..] } else { &stages[..3] } {
         if *need <= 0.01 {
             break;
         }
-        let available = |&(k, a, b): &(RowKind, f32, f32), size: f32| {
+        let available = |i: usize, &(k, a, b): &(RowKind, f32, f32), size: f32| {
             if k != kind { return 0.0; }
             let edge = k == RowKind::Gap && (a - start <= 0.5 || end - b <= 0.5);
-            (size - if edge { edge_gap } else { minimum }).max(0.0)
+            // a gap holding a frame line keeps the line's thickness and a margin on each side
+            let line = if k == RowKind::Gap && borders[i] > 0 { f32::from(borders[i]) * if minimum >= GAP { 14.0 } else { 10.0 } } else { 0.0 };
+            let least = if real { floors[i] } else if k == RowKind::List { LIST_FLOOR.min(floors[i]) } else if edge { edge_gap } else { minimum.max(line) };
+            (size - least).max(0.0)
         };
-        let room: f32 = runs.iter().zip(sizes.iter()).map(|(r, &s)| available(r, s)).sum();
+        let room: f32 = runs.iter().zip(sizes.iter()).enumerate().map(|(i, (r, &s))| available(i, r, s)).sum();
         if room > 0.0 {
             let take = (*need).min(room);
-            for (run, size) in runs.iter().zip(sizes.iter_mut()) {
-                *size -= available(run, *size) * take / room;
+            let cuts: Vec<f32> = runs.iter().zip(sizes.iter()).enumerate().map(|(i, (r, &s))| available(i, r, s) * take / room).collect();
+            for (size, cut) in sizes.iter_mut().zip(cuts) {
+                *size -= cut;
             }
             *need -= take;
         }
@@ -1101,11 +1736,12 @@ mod tests {
     fn tighten_inner_gaps_before_shortening_lists() {
         let bounds = [0.0, 240.0];
         let solid = [(18.0, 30.0), (44.0, 60.0), (210.0, 222.0)];
-        let lists = [(Value::Null, 60.0, 210.0)];
+        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0, full: 150.0 }];
         let runs = row_runs(bounds, &solid, &lists);
         let mut sizes: Vec<_> = runs.iter().map(|(_, start, end)| end - start).collect();
         let mut overflow = 20.0;
-        trim_rows(&runs, &mut sizes, &mut overflow, bounds, EDGE_GAP);
+        let floors = list_floors(&runs, &lists);
+        trim_rows(&runs, &mut sizes, &floors, &vec![0; runs.len()], false, &mut overflow, bounds, EDGE_GAP);
 
         assert_eq!(overflow, 0.0);
         assert_eq!(sizes, [14.0, 12.0, 2.0, 16.0, 150.0, 12.0, 14.0]);

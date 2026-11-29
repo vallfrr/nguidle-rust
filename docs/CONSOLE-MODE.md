@@ -107,8 +107,13 @@ Implemented on PC (Windows window and the scripted captures), not yet on the Vit
    `DesktopLayout::console_view_h` receives the rows shown.
 3. `DesktopLayout::rebuild` runs the PC layout (horizontal pass, the page starts where the menu column was) and then
    `console_vertical`: for the player column, the menu list (L held) and the page it computes `runs` (solid content, game
-   scroll views, empty bands) with `rows_of` and shrinks gaps first. The page's `fit` selects at most one scroll block.
-   Prefer a named content block or an authored scroll view, with a bounded subpanel as a fallback.
+   scroll views, empty bands) with `rows_of` and shrinks, in this order: gaps (a gap that holds a frame line keeps room
+   for it), scroll views down to what they really hold, gaps again, the page's cell grids (`grids`, shrunk together
+   by one factor, never below `GRID_MIN`) and only then a scroll view down to a few lines (it scrolls inside). The page
+   itself never scrolls: what still does not fit is pressed evenly. `rows_of` measures texts by their real lines
+   (`render::measure_text`, shared font pool), slider backgrounds, and a scroll view's real content (`content_rows`).
+   The page's `fit` selects at most one scroll block. Prefer a named content block or an authored scroll view, with a
+   bounded subpanel as a fallback.
    Positions come out as `rects` overrides (`view_xf` reads them), so the game scripts never see the change.
 4. `clip_scroll_child` limits both rendering and hit tests to the same moving children. Frame corners stay on the
    block edges. `reserve_scrollbar_gutter` keeps content clear of the thumb, and cached quads depend on `pan_stamp()`.
@@ -117,8 +122,8 @@ Implemented on PC (Windows window and the scripted captures), not yet on the Vit
    range. `COLUMN` and `LIST` are independent sidebar regions.
 6. Input: `Console::input(Pad)` maps pad events; the PC shell (`crates/ngu-desktop/src/gl.rs`) feeds it from `pad.rs`
    (gilrs) and the mouse wheel, and turns returned `Click`s into the two-step synthetic click the PC shell already used.
-7. `Renderer::draw_console_bar` paints the track inside its owning block and uses that block's clip and scene order.
-   The shared layout reserves a gutter within the view, clear of the outside frame. The game sprites follow
+7. `Renderer::draw_console_bar` paints the track after the whole page is drawn, in the frame line at the block's far
+   right (story screens keep their bar inside the text zone). The scrolled part is clipped at the frame's inner edge. The game sprites follow
    `UIThemeController.curTheme` for Normal, Dark, Gold and Dark Gold.
 8. The settings are real game objects (`prepare`): captions and buttons cloned from the Tooltips setting, kept in sync with
    the theme by `follow_theme`.
@@ -127,6 +132,16 @@ Code: `clr/src/console_mode.rs` (settings, scale, controls, scrolling), `clr/src
 `fit`, `scroll_block`: the layout), `clr/src/render.rs` (`draw_console_bar`, clips), `clr/src/focus.rs` (`refresh_rect`,
 `in_scroll_view`), script steps in `clr/src/script.rs`, gamepad timing in `crates/ngu-desktop/src/pad.rs`, PC window in
 `crates/ngu-desktop/src/gl.rs`. Test window without the native build: `ngu-window` (see `docs/DEV.md`).
+
+### Per-screen adjustments (`DesktopLayout::tune`)
+`tune` runs on the presented rectangles before the page is fitted and finds everything by the game's own names:
+`tidy` (blank lines of a text, `render::tidy_text`), `relabel` (a page button named by its number), `frameless` (a
+separator or box frame not drawn), `follow` (a node that slides with the scrolled block), `grids` (cells that may
+shrink), `quiet` (a scroll view whose bar is hidden), `no_block` (nothing scrolls on this page) and `uniform` (a painted
+page: its rows are scaled evenly). Recipes so far: Basic Training (one block, help button follows), Time Machine,
+Adventure, Inventory, Daily Spin, the Sellout shops, Settings (no resolution buttons), Challenges, Achievements,
+Gold Diggers, Rebirth, Info 'n Stuff, Bestiary, the Bottomless Pit. Bolts on the seam between the player column and the
+page that land on one of the column's are hidden.
 
 ### How to change it
 - Scale steps: `SCALES` in `console_mode.rs`; the zoom is capped so the page never gets narrower than `MIN_WIDTH`.

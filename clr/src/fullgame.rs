@@ -429,16 +429,23 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     pad(vm, Pad::Next);
     pad(vm, Pad::Prev);
     r.check("cursor memory", crate::focus::focused_label(vm) == mark && mark.is_some(), format!("{mark:?} after a round trip through the next menu"));
-    // the right stick scrolls the page (no selection needed): the inventory's bag scrolls at 120 %
-    steps(vm, &["menu,4"]);
-    frames(vm, 4);
-    crate::console_mode::fit_screen(vm, 960.0, 544.0);
-    crate::desktop_layout::rebuild(vm);
-    crate::focus::clear(vm);
+    // the right stick scrolls the page (no selection needed): the first menu with something that scrolls at 120 %
     let panned = |vm: &Vm| vm.eng.desktop_layout.pans.values().sum::<f32>();
-    let pans_before = panned(vm);
-    pad(vm, Pad::Scroll(0.0, 60.0));
-    let pans_after = panned(vm);
+    let (mut pans_before, mut pans_after) = (0.0, 0.0);
+    for menu in [11, 0, 4, 5, 13, 20, 24, 30, 32, 41, 49, 53, 12, 21, 39] {
+        steps(vm, &[&format!("menu,{menu}")]);
+        frames(vm, 4);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        crate::focus::clear(vm);
+        if !vm.eng.desktop_layout.regions.iter().any(|region| region.extra > 0.5) {
+            continue;
+        }
+        pans_before = panned(vm);
+        pad(vm, Pad::Scroll(0.0, 60.0));
+        pans_after = panned(vm);
+        break;
+    }
     r.check("right stick scrolls", pans_after > pans_before, format!("pans {pans_before} -> {pans_after}"));
     // every control of every menu can be reached with the d-pad from the first one
     let (mut total, mut lost) = (0, vec![]);
