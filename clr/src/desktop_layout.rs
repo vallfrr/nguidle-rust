@@ -45,6 +45,8 @@ pub struct DesktopLayout {
     frame_edges: std::cell::RefCell<Vec<f32>>,
     /// the scene's own rectangle of the scroll block (its children are placed relative to it)
     holder: FxMap<usize, Xf>,
+    /// the page is drawn art: its rows are scaled evenly (nothing is trimmed) so texts stay on their art
+    uniform: bool,
     /// the page has no scroll block (it is pressed to fit instead)
     no_block: bool,
     /// cell grids that may be shrunk (together, same factor) when the page does not fit, before anything scrolls
@@ -289,6 +291,7 @@ impl DesktopLayout {
         self.holder.clear();
         self.grid_pending = false;
         self.no_block = false;
+        self.uniform = false;
         self.pans.clear();
         self.regions.clear();
     }
@@ -314,6 +317,7 @@ impl DesktopLayout {
         self.holder.clear();
         self.grid_pending = false;
         self.no_block = false;
+        self.uniform = false;
         self.shift = 0.0;
         self.console_modal = false;
         let extra = self.width() - BASE;
@@ -768,6 +772,19 @@ impl DesktopLayout {
                 }
             }
         }
+        // Bestiary: the list's caption is dropped (the arrows say it)
+        if let Some((menu, mx)) = self.named_in(page, "Bestiary Menu") {
+            let mut caption = vec![];
+            self.texts_where(&menu, mx, &|t| t.trim() == "Enemy List", &mut caption);
+            for (node, at) in caption {
+                self.banish(&node, at);
+            }
+        }
+        // Bottomless Pit: the page is a painting, its texts must stay on it
+        if self.named_in(page, "Pit Image").is_some() {
+            self.uniform = true;
+            self.no_block = true;
+        }
         // every cell grid may shrink (before anything scrolls) when its page does not fit
         for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
             let mut found = vec![];
@@ -992,6 +1009,11 @@ impl DesktopLayout {
         let borders = border_gaps(&runs, &self.frame_edges.borrow());
         let mut need = (600.0 - target).max(0.0);
         let mut size: Vec<f32> = runs.iter().map(|r| r.2 - r.1).collect();
+        if self.uniform {
+            let k = target / 600.0;
+            size.iter_mut().for_each(|s| *s *= k);
+            need = 0.0;
+        }
         trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], EDGE_GAP);
         if need > 0.01 && need <= 2.0 * EDGE_GAP {
             // a few pixels short: the margins at the frame edges give them up before anything scrolls
