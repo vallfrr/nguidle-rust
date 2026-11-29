@@ -804,6 +804,9 @@ impl Renderer {
                     self.draw_image(vm, &x, &i, graphic_clip, focused)
                 }
                 D::Txt(mut t) => {
+                    if let Some(label) = vm.eng.desktop_layout.relabel(tr) {
+                        t.text = label.to_string();
+                    }
                     let tidy = vm.eng.desktop_layout.tidy_mode(tr);
                     tidy_text(&mut t.text, tidy);
                     if vm.eng.desktop_layout.fits_text(tr) {

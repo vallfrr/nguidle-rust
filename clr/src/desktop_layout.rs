@@ -35,6 +35,8 @@ pub struct DesktopLayout {
     text_fit: HashSet<usize>,
     /// texts shown with their blank lines tidied (see `tidy_text`), by node
     tidy: FxMap<usize, u8>,
+    /// text shown instead of a node's own (a page button named by its number)
+    relabel: FxMap<usize, String>,
     /// frames not drawn (a separator removed to win rows)
     frameless: HashSet<usize>,
     /// nodes that slide with the scrolled block of their page (a button that belongs to its content)
@@ -255,6 +257,10 @@ impl DesktopLayout {
         id(tr).and_then(|key| self.tidy.get(&key).copied()).unwrap_or(0)
     }
 
+    pub(crate) fn relabel(&self, tr: &Value) -> Option<&str> {
+        id(tr).and_then(|key| self.relabel.get(&key)).map(String::as_str)
+    }
+
     pub(crate) fn frameless(&self, tr: &Value) -> bool {
         id(tr).is_some_and(|key| self.frameless.contains(&key))
     }
@@ -273,6 +279,7 @@ impl DesktopLayout {
         self.clips.clear();
         self.text_fit.clear();
         self.tidy.clear();
+        self.relabel.clear();
         self.frameless.clear();
         self.follow.clear();
         self.grids.clear();
@@ -297,6 +304,7 @@ impl DesktopLayout {
         self.clips.clear();
         self.text_fit.clear();
         self.tidy.clear();
+        self.relabel.clear();
         self.frameless.clear();
         self.follow.clear();
         self.grids.clear();
@@ -521,6 +529,37 @@ impl DesktopLayout {
         }
     }
 
+    /// Nodes whose own text satisfies `ok`.
+    fn texts_where(&self, tr: &Value, x: Xf, ok: &dyn Fn(&str) -> bool, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            let hit = with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Text(t) if c.enabled && ok(&t.text))).unwrap_or(false))).unwrap_or(false);
+            if hit {
+                out.push((ch.clone(), cx));
+            }
+            self.texts_where(&ch, cx, ok, out);
+        }
+    }
+
+    /// Buttons whose label (a child text) satisfies `ok`.
+    fn sel_with_text_where(&self, tr: &Value, x: Xf, ok: &dyn Fn(&str) -> bool) -> Vec<(Value, Xf)> {
+        let mut out = vec![];
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            let is_button = with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
+            if is_button {
+                let mut labels = vec![];
+                self.texts_where(&ch, cx, ok, &mut labels);
+                if !labels.is_empty() {
+                    out.push((ch.clone(), cx));
+                    continue;
+                }
+            }
+            out.extend(self.sel_with_text_where(&ch, cx, ok));
+        }
+        out
+    }
+
     fn named_in(&self, page: &[(Value, Xf)], name: &str) -> Option<(Value, Xf)> {
         page.iter().find_map(|(root, x)| {
             if with_go(&go_of(root), |g| g.name == name).unwrap_or(false) { Some((root.clone(), *x)) } else { self.named(root, *x, name) }
@@ -649,6 +688,62 @@ impl DesktopLayout {
                     (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && visible(at)).then_some((n, at))
                 }).collect();
                 self.grids.push(slots);
+            }
+        }
+        // every cell grid may shrink (before anything scrolls) when its page does not fit
+        for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
+            let mut found = vec![];
+            for (root, rx) in page {
+                self.named_all(root, *rx, name, &mut found);
+            }
+            for (grid, gx) in found {
+                let cells: Vec<(Value, Xf)> = children(&grid).into_iter().filter_map(|n| {
+                    let at = self.now(&n, &gx)?;
+                    (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+                }).collect();
+                if cells.len() >= 8 {
+                    self.grids.push(cells);
+                }
+            }
+        }
+        // Settings: the PC resolution buttons mean nothing on a console
+        if let Some((menu, mx)) = self.named_in(page, "Settings Menu") {
+            let mut texts = vec![];
+            self.texts_where(&menu, mx, &|t| t.trim() == "Resolutions" || t.trim().split(" * ").count() == 2 && t.trim().split(" * ").all(|n| n.parse::<u32>().is_ok()), &mut texts);
+            for (node, at) in texts {
+                // a button's label takes the button with it
+                let button = with_go(&go_of(&node), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
+                if !button {
+                    self.banish(&node, at);
+                }
+            }
+            for (node, at) in self.sel_with_text_where(&menu, mx, &|t| t.trim().split(" * ").count() == 2 && t.trim().split(" * ").all(|n| n.parse::<u32>().is_ok())) {
+                self.banish(&node, at);
+            }
+        }
+        // Challenges: no line between the title and the current challenge
+        if let Some((menu, mx)) = self.named_in(page, "Challenges Menu") {
+            if let Some((info, _)) = self.named(&menu, mx, "Current Challenge Info") {
+                if let Some(key) = id(&info) {
+                    self.frameless.insert(key);
+                }
+            }
+            for bolt in ["Middle Bolt (2)", "Middle Bolt (3)"] {
+                if let Some((node, at)) = self.named(&menu, mx, bolt) {
+                    self.banish(&node, at);
+                }
+            }
+        }
+        // Achievements: the page buttons carry the numbers of their pages
+        if let Some((menu, mx)) = self.named_in(page, "Achievements Menu") {
+            for (button, label) in [("Page 1", "Page 1"), ("Page 2", "Page 2")] {
+                if let Some((b, bx)) = self.named(&menu, mx, button) {
+                    if let Some((t, _)) = self.named(&b, bx, "Text") {
+                        if let Some(key) = id(&t) {
+                            self.relabel.insert(key, label.to_string());
+                        }
+                    }
+                }
             }
         }
     }
@@ -827,7 +922,15 @@ impl DesktopLayout {
         if need > 0.01 && self.grid_pending && !self.grids.is_empty() {
             // cells are made smaller (together, as a whole row of squares) before anything scrolls: the game's lists keep
             // every item, and the touch targets keep their proportions
-            let rows: f32 = self.grids.iter().map(|group| group_bounds(group).map_or(0.0, |b| b[3] - b[1])).sum();
+            // the rows the groups span together (groups side by side or stacked count for what they cover once)
+            let mut spans: Vec<(f32, f32)> = self.grids.iter().filter_map(|group| group_bounds(group).map(|b| (b[1], b[3]))).collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut rows = 0.0;
+            let mut reach = f32::MIN;
+            for (a, b) in spans {
+                rows += (b - a.max(reach)).max(0.0);
+                reach = reach.max(b);
+            }
             let k = ((rows - need - 6.0) / rows.max(1.0)).clamp(GRID_MIN, 1.0);
             self.grid_pending = false;
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
