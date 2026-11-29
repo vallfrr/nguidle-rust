@@ -110,7 +110,8 @@ fn page_buttons(vm: &Vm, ctrl: &Value) -> Vec<(i32, Value)> {
     let ctrl_go = go_of(ctrl);
     let mut out = vec![];
     for go in &vm.eng.gos {
-        let comps = with_go(go, |g| g.comps.clone()).unwrap_or_default();
+        // (copies left from an earlier time in console mode are inactive)
+        let Some(comps) = with_go(go, |g| g.active.then(|| g.comps.clone())).flatten() else { continue };
         for c in comps {
             let click = with_comp(&c, |c| match &c.k {
                 CK::Sel(s) => Some(s.on_click.clone()),
