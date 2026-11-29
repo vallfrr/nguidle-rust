@@ -98,6 +98,20 @@ fn read_texture(key: &str) -> Option<Tex> {
     })
 }
 
+thread_local! {
+    /// The thread's parsed fonts, shared by the renderer and the layout's text measuring (one copy in memory)
+    static FONT_POOL: std::cell::RefCell<HashMap<String, Option<Rc<fontdue::Font>>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+fn pooled_font(file: &str) -> Option<Rc<fontdue::Font>> {
+    if let Some(f) = FONT_POOL.with(|pool| pool.borrow().get(file).cloned()) {
+        return f;
+    }
+    let f = read_font(file).map(Rc::new);
+    FONT_POOL.with(|pool| pool.borrow_mut().insert(file.to_string(), f.clone()));
+    f
+}
+
 fn read_font(file: &str) -> Option<fontdue::Font> {
     let data = crate::assets::read(&format!("fonts/{file}"))?;
     fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).ok()
@@ -124,6 +138,77 @@ struct Atlas {
     map: HashMap<(usize, char, u32), (f32, f32, f32, f32, fontdue::Metrics)>,
 }
 
+/// Preferred dimensions of a Text: (width without wrapping, height for `width`).
+pub(crate) fn measure_text(vm: &Vm, comp: &Value, width: Option<f32>, trim: bool) -> Option<(f32, f32)> {
+    let t = with_comp(comp, |k| if let CK::Text(t) = &k.k { Some(TextSnap::from(t)) } else { None }).flatten()?;
+    if t.text.is_empty() {
+        return Some((0.0, 0.0));
+    }
+    let mut t = t;
+    if trim {
+        t.text.truncate(t.text.trim_end().len());
+    }
+    let runs = parse_rich(&t.text, t.rich, t.color, t.size as f32, t.style & 1 != 0);
+    let fr = pick_pooled(vm, &t.font, false)?;
+    let fb = pick_pooled(vm, &t.font, true)?;
+    let wrap = t.hov == 0 && width.is_some();
+    let rw = width.unwrap_or(f32::MAX);
+    let (mut max_w, mut cur_w, mut lines) = (0f32, 0f32, 1usize);
+    let mut last_space_w: Option<f32> = None;
+    for r in &runs {
+        if r.ch == '\n' {
+            max_w = max_w.max(cur_w);
+            cur_w = 0.0;
+            lines += 1;
+            last_space_w = None;
+            continue;
+        }
+        let f = if r.bold { &fb.1 } else { &fr.1 };
+        let adv = f.metrics(r.ch, r.size).advance_width.round(); // Unity (FreeType): whole-pixel advances
+        if wrap && r.ch != ' ' && cur_w + adv > rw + 0.01 && cur_w > 0.0 {
+            match last_space_w {
+                Some(ls) => {
+                    max_w = max_w.max(ls);
+                    cur_w -= ls;
+                }
+                None => {
+                    max_w = max_w.max(cur_w);
+                    cur_w = 0.0;
+                }
+            }
+            lines += 1;
+            last_space_w = None;
+        }
+        cur_w += adv;
+        if r.ch == ' ' {
+            last_space_w = Some(cur_w);
+        }
+    }
+    max_w = max_w.max(cur_w);
+    let m = fr.1.horizontal_line_metrics(t.size as f32)?;
+    let lh = m.new_line_size.max(t.size as f32) * t.line_spacing;
+    Some((max_w, lines as f32 * lh))
+}
+
+
+fn pick_pooled(vm: &Vm, font: &Value, bold: bool) -> Option<(usize, Rc<fontdue::Font>)> {
+    let _ = vm;
+    let (name, file) = with_comp(font, |c| match &c.k {
+        CK::Font { name, file } => (name.clone(), file.clone()),
+        _ => (String::new(), String::new()),
+    })
+    .unwrap_or_default();
+    let f = if file.is_empty() || name == "Arial" {
+        if bold { "sharedassets0.assets_2490.ttf" } else { "sharedassets0.assets_2492.ttf" }.to_string()
+    } else if bold && name == "LiberationSans-Regular" {
+        "sharedassets0.assets_2490.ttf".to_string()
+    } else {
+        file
+    };
+    let id = f.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    pooled_font(&f).map(|x| (id, x))
+}
+
 pub struct Renderer {
     /// durations (ms) of the last frame: quad building / software rasterization
     pub t_emit: f32,
@@ -138,7 +223,6 @@ pub struct Renderer {
     /// suffix added to the texture key of the images drawn now (a derived texture, see `read_texture`)
     tex_suffix: Option<String>,
     tex_ids: HashMap<String, Option<u32>>,
-    fonts: HashMap<String, Option<Rc<fontdue::Font>>>,
     atlas: Atlas,
     scale: f32,
     ox: f32,
@@ -206,7 +290,6 @@ impl Renderer {
             tex_keys: vec![],
             tex_suffix: None,
             tex_ids: HashMap::new(),
-            fonts: HashMap::new(),
             atlas: Atlas { px: vec![0; ATLAS_SIZE * ATLAS_SIZE * 4], x: 1, y: 1, row_h: 0, dirty: true, map: HashMap::new() },
             scale: 1.0,
             ox: 0.0,
@@ -286,18 +369,12 @@ impl Renderer {
         }
     }
 
-    fn font(&mut self, dir: &str, file: &str) -> Option<Rc<fontdue::Font>> {
-        if let Some(f) = self.fonts.get(file) {
-            return f.clone();
-        }
-        let _ = dir;
-        let f = read_font(file).map(Rc::new);
-        self.fonts.insert(file.to_string(), f.clone());
-        f
+    fn font(&mut self, _dir: &str, file: &str) -> Option<Rc<fontdue::Font>> {
+        pooled_font(file)
     }
 
     pub(crate) fn install_fonts(&mut self, fonts: Vec<(String, fontdue::Font)>) {
-        self.fonts.extend(fonts.into_iter().map(|(name, font)| (name, Some(Rc::new(font)))));
+        FONT_POOL.with(|pool| pool.borrow_mut().extend(fonts.into_iter().map(|(name, font)| (name, Some(Rc::new(font))))));
     }
 
     fn pick_font(&mut self, vm: &Vm, font: &Value, bold: bool) -> Option<(usize, Rc<fontdue::Font>)> {
@@ -1078,50 +1155,7 @@ impl Renderer {
 
     /// Preferred dimensions of a Text: (width without wrapping, height for `width`).
     pub fn measure_text_comp(&mut self, vm: &mut Vm, comp: &Value, width: Option<f32>) -> Option<(f32, f32)> {
-        let t = with_comp(comp, |k| if let CK::Text(t) = &k.k { Some(TextSnap::from(t)) } else { None }).flatten()?;
-        if t.text.is_empty() {
-            return Some((0.0, 0.0));
-        }
-        let runs = parse_rich(&t.text, t.rich, t.color, t.size as f32, t.style & 1 != 0);
-        let fr = self.pick_font(vm, &t.font, false)?;
-        let fb = self.pick_font(vm, &t.font, true)?;
-        let wrap = t.hov == 0 && width.is_some();
-        let rw = width.unwrap_or(f32::MAX);
-        let (mut max_w, mut cur_w, mut lines) = (0f32, 0f32, 1usize);
-        let mut last_space_w: Option<f32> = None;
-        for r in &runs {
-            if r.ch == '\n' {
-                max_w = max_w.max(cur_w);
-                cur_w = 0.0;
-                lines += 1;
-                last_space_w = None;
-                continue;
-            }
-            let f = if r.bold { &fb.1 } else { &fr.1 };
-            let adv = f.metrics(r.ch, r.size).advance_width.round(); // Unity (FreeType): whole-pixel advances
-            if wrap && r.ch != ' ' && cur_w + adv > rw + 0.01 && cur_w > 0.0 {
-                match last_space_w {
-                    Some(ls) => {
-                        max_w = max_w.max(ls);
-                        cur_w -= ls;
-                    }
-                    None => {
-                        max_w = max_w.max(cur_w);
-                        cur_w = 0.0;
-                    }
-                }
-                lines += 1;
-                last_space_w = None;
-            }
-            cur_w += adv;
-            if r.ch == ' ' {
-                last_space_w = Some(cur_w);
-            }
-        }
-        max_w = max_w.max(cur_w);
-        let m = fr.1.horizontal_line_metrics(t.size as f32)?;
-        let lh = m.new_line_size.max(t.size as f32) * t.line_spacing;
-        Some((max_w, lines as f32 * lh))
+        measure_text(vm, comp, width, false)
     }
 
     fn layout_text(&mut self, vm: &mut Vm, x: &Xf, t: &TextSnap) -> Option<TextLayout> {

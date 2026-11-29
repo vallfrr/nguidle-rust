@@ -33,6 +33,8 @@ pub struct DesktopLayout {
     canvas: Value,
     rects: FxMap<usize, Xf>,
     text_fit: HashSet<usize>,
+    /// rows_of counts what is below the screen too (measuring a scroll view's content)
+    unclipped: std::cell::Cell<bool>,
 }
 
 /// Something that scrolls in console mode. `view` is on screen (x0, y0, x1, y1; rows, y down); `extra` rows are hidden
@@ -80,6 +82,15 @@ impl ScrollRegion {
     }
 }
 
+/// A scroll view shown by the page: its rows (y down) and how many of them its content really takes.
+#[derive(Clone)]
+struct ListSpan {
+    tr: Value,
+    top: f32,
+    bottom: f32,
+    real: f32,
+}
+
 pub const COLUMN: usize = 2;
 pub const LIST: usize = 3;
 /// rows kept around content, between two contents, at the frame edges, and the shortest a scroll view gets
@@ -91,6 +102,8 @@ const SETTINGS_EDGE_GAP: f32 = 6.0;
 const LIST_MIN: f32 = 110.0;
 /// How short a game scroll view (a story, a log, a list) may be made before the rest of the page scrolls: a few lines of text.
 const LIST_FLOOR: f32 = 56.0;
+/// a scroll view with less than this to show is still this tall
+const LIST_MIN_REAL: f32 = 24.0;
 /// Margin above and below the menu list shown by holding L.
 /// share of a page's rows that may be pressed together rather than scrolled
 const SQUEEZE: f32 = 0.12;
@@ -411,18 +424,55 @@ impl DesktopLayout {
                 page.extend(children(r).into_iter().filter_map(|c| self.now(&c, x).filter(|cx| visible(*cx)).map(|cx| (c, cx))));
             }
         }
+        if std::env::var_os("NGU_TREE").is_some() {
+            eprintln!("[tree] ----");
+            for (r, x) in &page {
+                self.dump_tree(r, *x, 0);
+            }
+        }
         if let Some(panel) = crate::save_slots::steam_achievements_panel(vm) {
             let left = self.content_left();
             let at = horizontal(xf(vm, &panel), left, right - left);
             page.push((panel, at));
             self.fit(vm, &page, v, &views, false, false);
-        } else if v >= 599.5 || !self.fit_settings_columns(&page, v, &views) {
+        } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v, &views) {
             self.fit(vm, &page, v, &views, true, false);
         }
         // pop-ups stay centred on the rows shown
         if let Some((_, root, x)) = boxes {
             let lift = (600.0 - v) / 2.0;
             self.remap(root, *x, &move |y| y - lift, 0.0);
+        }
+    }
+
+    /// Debug (NGU_TREE): the visible nodes of a page with their rows (y down), x range and what they hold.
+    fn dump_tree(&self, tr: &Value, x: Xf, depth: usize) {
+        let go = go_of(tr);
+        let Some((name, comps)) = with_go(&go, |g| (g.active && !g.port_hidden).then(|| (g.name.clone(), g.comps.clone()))).flatten() else { return };
+        let (t, b) = vertical_bounds(x);
+        let mut kinds = String::new();
+        for c in &comps {
+            with_comp(c, |k| {
+                if !k.enabled { return; }
+                match &k.k {
+                    CK::Text(tx) => kinds += &format!(" T{:?}", tx.text.chars().take(22).collect::<String>()),
+                    CK::Sel(s) if s.kind == SelKind::Scrollbar => kinds += " BAR",
+                    CK::Sel(_) => kinds += " SEL",
+                    CK::Image(i) if i.typ == 1 => kinds += " FRAME",
+                    CK::Image(_) | CK::RawImage(_) => kinds += " IMG",
+                    CK::ScrollRect { .. } => kinds += " SCROLL",
+                    CK::Layout { kind, .. } => kinds += &format!(" {kind}"),
+                    _ => {}
+                }
+            });
+        }
+        if x.w * x.scale[0].abs() > 0.5 || b - t > 0.5 {
+            eprintln!("[tree] {}{} y{:.0}-{:.0} x{:.0}+{:.0}{}", " ".repeat(depth), name, t, b, left(x), width(x), kinds);
+        }
+        for ch in children(tr) {
+            if let Some(cx) = self.now(&ch, &x) {
+                self.dump_tree(&ch, cx, depth + 1);
+            }
         }
     }
 
@@ -485,7 +535,7 @@ impl DesktopLayout {
     }
 
     /// Settings columns are independent: a button in one column does not occupy a blank row in its neighbours.
-    fn fit_settings_columns(&mut self, page: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>) -> bool {
+    fn fit_settings_columns(&mut self, vm: &Vm, page: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>) -> bool {
         let Some((menu, x)) = page.iter().find_map(|(root, rect)| {
             std::iter::once((root.clone(), *rect))
                 .chain(children(root).into_iter().filter_map(|child| self.now(&child, rect).map(|at| (child, at))))
@@ -504,14 +554,14 @@ impl DesktopLayout {
             let (top, bottom) = vertical_bounds(at);
             let mut solid = Vec::new();
             let mut lists = Vec::new();
-            self.rows_of(&child, at, views, &mut solid, &mut lists);
+            self.rows_of(vm, &child, at, views, &mut solid, &mut lists);
             if !lists.is_empty() || bottom - top <= overflow {
                 return false;
             }
             let runs = row_runs([top, bottom], &solid, &lists);
             let mut sizes: Vec<_> = runs.iter().map(|(_, a, b)| b - a).collect();
             let mut remaining = overflow;
-            trim_rows(&runs, &mut sizes, &mut remaining, [top, bottom], SETTINGS_EDGE_GAP);
+            trim_rows(&runs, &mut sizes, &vec![0.0; runs.len()], &mut remaining, [top, bottom], SETTINGS_EDGE_GAP);
             if remaining > 0.01 {
                 let available = bottom - top - overflow + remaining;
                 if remaining > available * SQUEEZE {
@@ -549,57 +599,51 @@ impl DesktopLayout {
         }).collect();
         let (mut solid, mut lists) = (vec![], vec![]);
         for (tr, x) in parts {
-            self.rows_of(tr, *x, &chosen, &mut solid, &mut lists);
+            self.rows_of(vm, tr, *x, &chosen, &mut solid, &mut lists);
         }
         let runs = row_runs([0.0, 600.0], &solid, &lists);
+        let floors = list_floors(&runs, &lists);
         let mut need = (600.0 - target).max(0.0);
         let mut size: Vec<f32> = runs.iter().map(|r| r.2 - r.1).collect();
-        trim_rows(&runs, &mut size, &mut need, [0.0, 600.0], EDGE_GAP);
+        trim_rows(&runs, &mut size, &floors, &mut need, [0.0, 600.0], EDGE_GAP);
         if need > 0.01 && need <= 2.0 * EDGE_GAP {
             // a few pixels short: the margins at the frame edges give them up before anything scrolls
-            trim_rows(&runs, &mut size, &mut need, [0.0, 600.0], 2.0);
+            trim_rows(&runs, &mut size, &floors, &mut need, [0.0, 600.0], 2.0);
         }
         let total: f32 = size.iter().sum();
-        if squash && need > 0.01 {
+        // what still does not fit once the gaps and the scroll views are trimmed: the page is never scrolled as a whole
+        // (frames and bolts stay put), so the rows are pressed together as a last resort
+        if need > 0.01 {
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
+                eprintln!("[fit] PRESSED: {need:.0} rows short");
+            }
             let k = target / total.max(1.0);
             size.iter_mut().for_each(|s| *s *= k);
         }
         let total: f32 = size.iter().sum();
-        // what still does not fit once the gaps are trimmed is never squashed (that would shrink buttons and texts, and
-        // break the game's proportions): the whole part scrolls instead, with the right stick or its scrollbar
-        let overflow = (total - target).max(0.0);
-        let whole = (overflow > 0.5).then(|| {
-            let key = id(&parts.first()?.0)?;
-            let (x0, x1) = parts.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, x)| (a.min(left(*x)), b.max(left(*x) + width(*x))));
-            Some((key, self.pan(key, overflow), x0.max(0.0), x1.min(self.width())))
-        }).flatten();
-        let pan = whole.map_or(0.0, |(_, pan, _, _)| pan);
-        let map = row_map(&runs, &size, 0.0, -pan);
+        let pressed = need > 0.01;
+        let map = row_map(&runs, &size, 0.0, 0.0);
         if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
-            eprintln!("[fit] target {target} remaining {need} overflow {overflow} runs {:?} map {:?}", runs.iter().zip(&size).map(|(r, s)| (r.0, r.1 as i32, r.2 as i32, *s as i32)).collect::<Vec<_>>(), map);
-        }
-        if let Some((key, _, x0, x1)) = whole {
-            let bar = [x1 - 16.0, 8.0, x1 - 6.0, target - 8.0];
-            self.region(key, key, [x0, 0.0, x1, target], overflow, Value::Null, 0.0, 0.0, bar, total);
+            eprintln!("[fit] target {target} remaining {need} total {total} runs {:?} map {:?}", runs.iter().zip(&size).map(|(r, s)| (r.0, r.1 as i32, r.2 as i32, *s as i32)).collect::<Vec<_>>(), map);
         }
         let f = move |y: f32| piecewise(y, &map);
         // scroll views: shortened, their contents slide under them
         let mut inner = FxMap::default();
         let rows = block.as_ref().and_then(|block| block.rows);
-        for (vp, a, b) in &lists {
-            let k = id(vp).unwrap_or(0);
-            let shown = f(*b) - f(*a);
-            let extra = (b - a - shown).max(0.0);
+        for list in &lists {
+            let k = id(&list.tr).unwrap_or(0);
+            let shown = f(list.bottom) - f(list.top);
+            let extra = (list.real.min(list.bottom - list.top) - shown).max(0.0);
             inner.insert(k, (self.pan(k, extra), rows));
         }
-        let edges = if squash && need > 0.01 { 0.0 } else { 60.0 };
+        let edges = if pressed { 0.0 } else { 60.0 };
         for (tr, x) in parts {
             self.remap_fit(tr, *x, &f, &inner, edges);
         }
-        for (vp, a, b) in lists {
+        for ListSpan { tr: vp, top: a, bottom: b, real } in lists {
             let k = id(&vp).unwrap_or(0);
             let (t, e) = (f(a), f(b));
-            let extra = (b - a - (e - t)).max(0.0);
+            let extra = (real.min(b - a) - (e - t)).max(0.0);
             let Some(x) = self.rects.get(&k).copied() else { continue };
             let (x0, x1) = (left(x), left(x) + width(x));
             let comp = chosen.get(&k).cloned().unwrap_or_default();
@@ -618,7 +662,7 @@ impl DesktopLayout {
                 let clip = [x0, start, bar[0] - 2.0, e - inset];
                 self.reserve_scrollbar_gutter(&vp, x, rows, clip[0], clip[2]);
                 self.clips.insert(k, ScrollClip { bounds: clip, rows });
-                self.region(k, k, clip, extra, comp, range, off, bar, b - a + range - header - inset);
+                self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range - header - inset);
             }
         }
     }
@@ -711,30 +755,37 @@ impl DesktopLayout {
     }
 
     /// Rows taken by visible content (texts, controls, pictures) and by the scroll views the game shows, below `tr`.
-    fn rows_of(&self, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<(Value, f32, f32)>) {
+    /// Texts count for their real lines, not for the rectangle the scene authored (a 95-row box for three lines).
+    /// A scroll view carries the rows its content really takes (`real`).
+    fn rows_of(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<ListSpan>) {
         let go = go_of(tr);
         let Some(comps) = with_go(&go, |g| (g.active && !g.port_hidden).then(|| g.comps.clone())).flatten() else { return };
         let h = x.h * x.scale[1].abs();
         let top = 600.0 - (x.origin[1] + (1.0 - x.pivot[1]) * h);
         let (l, w) = (left(x), width(x));
-        if top >= 600.0 || top + h <= 0.0 || l >= self.width() || l + w <= 0.0 {
+        if (top >= 600.0 && !self.unclipped.get()) || top + h <= 0.0 || l >= self.width() || l + w <= 0.0 {
             return;
         }
         if views.contains_key(&id(tr).unwrap_or(0)) && h > LIST_MIN {
-            lists.push((tr.clone(), top, top + h));
+            let real = self.content_rows(vm, tr, x, views).map_or(h, |rows| rows.min(h));
+            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real });
             return;
         }
         let mut content = false;
+        let mut text = None;
+        let mut slider = false;
         for c in &comps {
             let stop = with_comp(c, |k| {
                 if !k.enabled {
                     return false;
                 }
                 match &k.k {
-                    CK::Text(t) => content |= !t.text.trim().is_empty(),
+                    CK::Text(t) => if !t.text.trim().is_empty() { content = true; text = Some((c.clone(), t.align)); },
                     CK::Sel(s) if s.kind == SelKind::Scrollbar => return true,
-                    CK::Sel(_) => content = true,
-                    CK::Image(i) | CK::RawImage(i) => content |= i.typ != 1 && i.color[3] > 0.01 && w > 0.5 && h > 0.5,
+                    // a slider's own rectangle is a hit area: what it shows is its background
+                    CK::Sel(s) if s.kind == SelKind::Slider => slider = true,
+                    CK::Sel(_) => { content = true; text = None; }
+                    CK::Image(i) | CK::RawImage(i) => if i.typ != 1 && i.color[3] > 0.01 && w > 0.5 && h > 0.5 { content = true; text = None; },
                     _ => {}
                 }
                 false
@@ -743,17 +794,64 @@ impl DesktopLayout {
                 return;
             }
         }
-        if content && h < 560.0 {
-            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
-                eprintln!("[fit] solid {:.0}-{:.0} {}", top, top + h, with_go(&go, |g| g.name.clone()).unwrap_or_default());
+        if slider {
+            if let Some(bg) = children(tr).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Background").unwrap_or(false)) {
+                if let Some(bx) = self.now(&bg, &x) {
+                    let (bt, bb) = vertical_bounds(bx);
+                    solid.push((bt - PAD, bb + PAD));
+                }
             }
-            solid.push((top - PAD, top + h + PAD));
+        }
+        if content && h < 560.0 {
+            let (mut a, mut b) = (top, top + h);
+            if let Some((comp, align)) = text {
+                // a lone text takes its real lines, placed as its anchor puts them in the rectangle
+                if let Some((_, real)) = crate::render::measure_text(vm, &comp, Some(w), true) {
+                    if real + 1.0 < h {
+                        let slack = h - real;
+                        a = top + slack * (align / 3) as f32 / 2.0;
+                        b = a + real;
+                    }
+                }
+            }
+            if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
+                eprintln!("[fit] solid {:.0}-{:.0} {}", a, b, with_go(&go, |g| g.name.clone()).unwrap_or_default());
+            }
+            solid.push((a - PAD, b + PAD));
         }
         for ch in children(tr) {
             if let Some(cx) = self.now(&ch, &x) {
-                self.rows_of(&ch, cx, views, solid, lists);
+                self.rows_of(vm, &ch, cx, views, solid, lists);
             }
         }
+    }
+
+    /// How many rows (from the top of `tr`) the content of a scroll view really takes: the lowest bottom of what it holds,
+    /// the scroll view's own contents seen at their scroll position zero.
+    fn content_rows(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>) -> Option<f32> {
+        let mut solid = vec![];
+        let mut lists = vec![];
+        let none = FxMap::default();
+        let _ = views;
+        let top = vertical_bounds(x).0;
+        // the viewport's content: the scroll rect's content transform (slid up by its offset) else the children
+        let content = views.get(&id(tr)?).and_then(|comp| with_comp(comp, |c| match &c.k {
+            CK::ScrollRect { content, .. } => Some(content.clone()),
+            _ => None,
+        }).flatten());
+        let (node, at, shift) = match content {
+            Some(c) if !c.is_null() => {
+                let cx = xf(vm, &c);
+                let (ct, _) = vertical_bounds(cx);
+                (c, cx, top - ct)
+            }
+            _ => (tr.clone(), x, 0.0),
+        };
+        self.unclipped.set(true);
+        self.rows_of(vm, &node, at, &none, &mut solid, &mut lists);
+        self.unclipped.set(false);
+        let bottom = solid.iter().map(|s| s.1).chain(lists.iter().map(|l| l.bottom)).fold(f32::MIN, f32::max);
+        (bottom > f32::MIN).then(|| (bottom + shift - top).max(0.0))
     }
 
     /// The bolts on the frame's top and bottom edges at the player column's side follow the frame edge (L held: the column
@@ -1019,10 +1117,10 @@ enum RowKind {
     Gap,
 }
 
-fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)]) -> Vec<(RowKind, f32, f32)> {
+fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[ListSpan]) -> Vec<(RowKind, f32, f32)> {
     let [start, end] = bounds;
     let mut cuts = vec![start, end];
-    for (a, b) in solid.iter().copied().chain(lists.iter().map(|(_, a, b)| (*a, *b))) {
+    for (a, b) in solid.iter().copied().chain(lists.iter().map(|l| (l.top, l.bottom))) {
         cuts.extend([a.clamp(start, end), b.clamp(start, end)]);
     }
     cuts.sort_by(f32::total_cmp);
@@ -1033,7 +1131,7 @@ fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)])
         let middle = (a + b) / 2.0;
         let kind = if solid.iter().any(|&(s, e)| s <= middle && middle < e) {
             RowKind::Content
-        } else if lists.iter().any(|&(_, s, e)| s <= middle && middle < e) {
+        } else if lists.iter().any(|l| l.top <= middle && middle < l.bottom) {
             RowKind::List
         } else {
             RowKind::Gap
@@ -1046,21 +1144,33 @@ fn row_runs(bounds: [f32; 2], solid: &[(f32, f32)], lists: &[(Value, f32, f32)])
     runs
 }
 
-fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], need: &mut f32, [start, end]: [f32; 2], edge_gap: f32) {
-    for (kind, minimum) in [(RowKind::Gap, GAP), (RowKind::Gap, TIGHT_GAP), (RowKind::List, LIST_FLOOR)] {
+/// The least a scroll view's run may be pressed to without hiding anything: what its content really takes.
+fn list_floors(runs: &[(RowKind, f32, f32)], lists: &[ListSpan]) -> Vec<f32> {
+    runs.iter().map(|&(kind, a, b)| {
+        if kind != RowKind::List { return 0.0; }
+        let real: f32 = lists.iter().filter(|l| l.top >= a - 0.5 && l.bottom <= b + 0.5).map(|l| l.real).sum();
+        real.max(LIST_MIN_REAL).min(b - a)
+    }).collect()
+}
+
+fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], floors: &[f32], need: &mut f32, [start, end]: [f32; 2], edge_gap: f32) {
+    // gaps first, then the scroll views down to what they really hold, then (scrolling inside) down to a few lines
+    for (kind, minimum, real) in [(RowKind::Gap, GAP, false), (RowKind::Gap, TIGHT_GAP, false), (RowKind::List, 0.0, true), (RowKind::List, LIST_FLOOR, false)] {
         if *need <= 0.01 {
             break;
         }
-        let available = |&(k, a, b): &(RowKind, f32, f32), size: f32| {
+        let available = |i: usize, &(k, a, b): &(RowKind, f32, f32), size: f32| {
             if k != kind { return 0.0; }
             let edge = k == RowKind::Gap && (a - start <= 0.5 || end - b <= 0.5);
-            (size - if edge { edge_gap } else { minimum }).max(0.0)
+            let least = if real { floors[i] } else if k == RowKind::List { LIST_FLOOR.min(floors[i]) } else if edge { edge_gap } else { minimum };
+            (size - least).max(0.0)
         };
-        let room: f32 = runs.iter().zip(sizes.iter()).map(|(r, &s)| available(r, s)).sum();
+        let room: f32 = runs.iter().zip(sizes.iter()).enumerate().map(|(i, (r, &s))| available(i, r, s)).sum();
         if room > 0.0 {
             let take = (*need).min(room);
-            for (run, size) in runs.iter().zip(sizes.iter_mut()) {
-                *size -= available(run, *size) * take / room;
+            let cuts: Vec<f32> = runs.iter().zip(sizes.iter()).enumerate().map(|(i, (r, &s))| available(i, r, s) * take / room).collect();
+            for (size, cut) in sizes.iter_mut().zip(cuts) {
+                *size -= cut;
             }
             *need -= take;
         }
@@ -1101,11 +1211,12 @@ mod tests {
     fn tighten_inner_gaps_before_shortening_lists() {
         let bounds = [0.0, 240.0];
         let solid = [(18.0, 30.0), (44.0, 60.0), (210.0, 222.0)];
-        let lists = [(Value::Null, 60.0, 210.0)];
+        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0 }];
         let runs = row_runs(bounds, &solid, &lists);
         let mut sizes: Vec<_> = runs.iter().map(|(_, start, end)| end - start).collect();
         let mut overflow = 20.0;
-        trim_rows(&runs, &mut sizes, &mut overflow, bounds, EDGE_GAP);
+        let floors = list_floors(&runs, &lists);
+        trim_rows(&runs, &mut sizes, &floors, &mut overflow, bounds, EDGE_GAP);
 
         assert_eq!(overflow, 0.0);
         assert_eq!(sizes, [14.0, 12.0, 2.0, 16.0, 150.0, 12.0, 14.0]);
