@@ -785,6 +785,15 @@ impl DesktopLayout {
             self.uniform = true;
             self.no_block = true;
         }
+        // Yggdrasil: the "only use poop on max tier fruit" box moves up to the right of the three page buttons, which gives
+        // the rows below back to the fruits
+        if let Some((menu, mx)) = self.named_in(page, "Yggdrasil, The World Tree") {
+            if let (Some((toggle, tx)), Some((_, px))) = (self.named(&menu, mx, "Use Poop on Max Tier"), self.named(&menu, mx, "Page 3")) {
+                let want_left = left(mx) + width(mx) - 14.0 - 245.0;
+                let (dx, dy) = (want_left - left(tx), vertical_bounds(px).0 + 2.0 - vertical_bounds(tx).0);
+                self.map_rects(&toggle, tx, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, left(r) + dx, width(r)), t + dy, b - t) });
+            }
+        }
         // every cell grid may shrink (before anything scrolls) when its page does not fit
         for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
             let mut found = vec![];
