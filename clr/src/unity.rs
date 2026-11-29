@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 pub type Col = [f32; 4];
 
+#[derive(Clone)]
 pub struct Tr {
     pub parent: Value,
     pub children: Vec<Value>,
@@ -68,6 +69,7 @@ pub enum SelKind {
     Scrollbar,
 }
 
+#[derive(Clone)]
 pub struct SelD {
     pub kind: SelKind,
     pub interactable: bool,
@@ -100,6 +102,7 @@ pub struct SelD {
     pub state: i32, // 0 normal 1 highlighted 2 pressed
 }
 
+#[derive(Clone)]
 pub struct CanvasD {
     pub mode: i32,
     pub sorting: i32,
@@ -107,6 +110,7 @@ pub struct CanvasD {
     pub scale_factor: f32,
 }
 
+#[derive(Clone)]
 pub struct PCall {
     pub target: Value,
     pub method: String,
@@ -305,6 +309,8 @@ pub struct Engine {
     pub pad_hover: bool,
     pub scrollrects: Vec<Value>,
     pub layout_gos: Option<Vec<Value>>,
+    /// console mode's shorter pages: page size per paged screen (0 = the game's), see `repage`
+    pub page_size: [i32; 4],
     pub layout_seen: u64,
     pub text_req: Option<TextReq>,
 }

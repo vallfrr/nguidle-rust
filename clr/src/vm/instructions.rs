@@ -72,6 +72,7 @@ impl Vm {
                 Op::Ldarga(i) => push!(Value::Ptr(Rc::new(Ptr::Slot(base + *i as usize)))),
                 Op::Ldloca(i) => push!(Value::Ptr(Rc::new(Ptr::Slot(base + code.nargs + *i as usize)))),
                 Op::I4(v) => push!(Value::I32(*v)),
+                Op::PageSize(k) => push!(Value::I32(crate::repage::page_size(self, *k))),
                 Op::I8(v) => push!(Value::I64(*v)),
                 Op::R4(v) => push!(Value::F32(*v)),
                 Op::R8(v) => push!(Value::F64(*v)),

@@ -518,6 +518,34 @@ impl DesktopLayout {
                 self.banish(&bolt, at);
             }
         }
+        // a page panel whose top line meets the seam just beside one of the player column's junctions would put two
+        // plates on top of each other: that line is not drawn (maintainer: rather no line than overlapping bolts)
+        let page_top = page.iter().map(|(_, x)| vertical_bounds(*x).0).fold(f32::MAX, f32::min);
+        let mut panels = vec![];
+        for (root, rx) in &page {
+            for ch in children(root) {
+                let Some(cx) = self.now(&ch, rx) else { continue };
+                // the menu's own frame is the page, not a line in it: only the panels inside it
+                for g in children(&ch) {
+                    if let Some(gx) = self.now(&g, &cx) {
+                        panels.push((g, gx));
+                    }
+                }
+            }
+        }
+        let page_bottom = page.iter().map(|(_, x)| vertical_bounds(*x).1).fold(f32::MIN, f32::max);
+        for (panel, px) in panels {
+            let (t, b) = vertical_bounds(px);
+            let button = with_go(&go_of(&panel), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
+            if left(px) > 200.0 || !visible(px) || t < page_top + 40.0 || button || !framed(&go_of(&panel)) {
+                continue;
+            }
+            if column_bolts.iter().any(|y| (y - t).abs() < 34.0) {
+                self.drop_line(&page, &panel, t);
+            } else if b < page_bottom - 40.0 && column_bolts.iter().any(|y| (y - b).abs() < 34.0) {
+                self.drop_line(&page, &panel, b);
+            }
+        }
         // pop-ups stay centred on the rows shown
         if let Some((_, root, x)) = boxes {
             let lift = (600.0 - v) / 2.0;
@@ -607,6 +635,46 @@ impl DesktopLayout {
         }
     }
 
+    /// A panel's frame is not drawn (the line it puts between the title and the rest goes), nor the page's bolts on
+    /// that line (`y`).
+    fn drop_line(&mut self, page: &[(Value, Xf)], panel: &Value, y: f32) {
+        if let Some(key) = id(panel) {
+            self.frameless.insert(key);
+        }
+        let mut bolts = vec![];
+        for (root, rx) in page {
+            self.all_bolts(root, *rx, &mut bolts);
+        }
+        for (bolt, at) in bolts {
+            let (t, b) = vertical_bounds(at);
+            if ((t + b) / 2.0 - y).abs() < 20.0 {
+                self.banish(&bolt, at);
+            }
+        }
+    }
+
+    fn all_bolts(&self, tr: &Value, x: Xf, out: &mut Vec<(Value, Xf)>) {
+        for ch in children(tr) {
+            let Some(cx) = self.now(&ch, &x) else { continue };
+            if with_go(&go_of(&ch), |g| g.active && !g.port_hidden && g.name.starts_with("Middle Bolt")).unwrap_or(false) {
+                out.push((ch.clone(), cx));
+            }
+            self.all_bolts(&ch, cx, out);
+        }
+    }
+
+    /// Gives a node a new rectangle without moving its children (they keep the rectangles they have now).
+    fn resize_own(&mut self, tr: &Value, now: Xf, to: Xf) {
+        for child in children(tr) {
+            if let Some(cx) = self.now(&child, &now) {
+                self.map_rects(&child, cx, &|r| r);
+            }
+        }
+        if let Some(key) = id(tr) {
+            self.rects.insert(key, to);
+        }
+    }
+
     /// Puts a subtree away (off the left edge: nothing measures it, nothing draws it on screen).
     fn banish(&mut self, tr: &Value, x: Xf) {
         self.map_rects(tr, x, &|r| horizontal(r, left(r) - 4000.0, width(r)));
@@ -633,6 +701,30 @@ impl DesktopLayout {
     fn text_height(&self, vm: &Vm, tr: &Value, x: Xf, tidy: u8) -> Option<f32> {
         let comp = with_go(&go_of(tr), |g| g.comps.iter().find(|c| with_comp(c, |c| c.enabled && matches!(c.k, CK::Text(_))).unwrap_or(false)).cloned()).flatten()?;
         crate::render::measure_text(vm, &comp, Some(width(x)), tidy).map(|(_, h)| h)
+    }
+
+    /// Lays a grid's visible cells out again in `cols` columns (reading order kept), centred between `area`'s left and
+    /// right; columns come closer only if they would not fit.
+    fn regrid(&mut self, grid: &Value, gx: Xf, cols: usize, area: [f32; 2]) {
+        let mut cells: Vec<(Value, Xf)> = children(grid).into_iter().filter_map(|n| {
+            let at = self.now(&n, &gx)?;
+            (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+        }).collect();
+        if cells.len() < 2 || cols < 2 {
+            return;
+        }
+        cells.sort_by(|a, b| (vertical_bounds(a.1).0.round(), left(a.1)).partial_cmp(&(vertical_bounds(b.1).0.round(), left(b.1))).unwrap_or(std::cmp::Ordering::Equal));
+        let (first, w) = (cells[0].1, width(cells[0].1));
+        let top = vertical_bounds(first).0;
+        let row_step = cells.iter().map(|(_, x)| vertical_bounds(*x).0 - top).find(|d| *d > 1.0).unwrap_or(vertical_bounds(first).1 - top);
+        let col_step = cells.iter().filter(|(_, x)| (vertical_bounds(*x).0 - top).abs() < 1.0).map(|(_, x)| left(*x) - left(first)).find(|d| *d > 1.0).unwrap_or(w);
+        let span = area[1] - area[0];
+        let step = col_step.min((span - w) / (cols - 1) as f32);
+        let x0 = area[0] + (span - (step * (cols - 1) as f32 + w)) / 2.0;
+        for (k, (n, x)) in cells.iter().enumerate() {
+            let (dx, dy) = (x0 + (k % cols) as f32 * step - left(*x), top + (k / cols) as f32 * row_step - vertical_bounds(*x).0);
+            self.map_rects(n, *x, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, left(r) + dx, width(r)), t + dy, b - t) });
+        }
     }
 
     /// Per-screen adjustments asked by the maintainer (28-29 Nov 2026), made on the page's presented rectangles before
@@ -673,13 +765,47 @@ impl DesktopLayout {
                     self.map_rects(&b, bx, &|r| { let (t, bottom) = vertical_bounds(r); vertical(r, t + dy, bottom - t) });
                 }
             }
-            if let Some((frame, fx)) = self.named(&menu, mx, "Adventure Enemy Frame") {
-                let (top, _) = vertical_bounds(fx);
-                let displays = self.named(&menu, mx, "Player Display").map_or(top, |(_, x)| vertical_bounds(x).0);
-                self.scale_about(&frame, fx, [left(fx) + width(fx) / 2.0, top], 0.75);
-                let shifted = self.now(&frame, &fx).unwrap_or(fx);
-                let down = (displays + 4.0) - vertical_bounds(shifted).0;
-                self.map_rects(&frame, shifted, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + down, b - t) });
+            // the fighters' boxes end under their HP bars, the picture fills their height, the log takes the rows given back
+            let (mut top, mut bottom) = (f32::MAX, f32::MIN);
+            for (parent, bar) in [("Player Display", "Character HP Bar"), ("Enemy Display", "Enemy HP Bar")] {
+                let Some((p, px)) = self.named(&menu, mx, parent) else { continue };
+                top = top.min(vertical_bounds(px).0);
+                if let Some(bg) = self.named(&p, px, bar).and_then(|(b, bx)| self.named(&b, bx, "Background")) {
+                    bottom = bottom.max(vertical_bounds(bg.1).1);
+                }
+            }
+            if bottom > top {
+                bottom += 12.0;
+                for parent in ["Player Display", "Enemy Display"] {
+                    if let Some((p, px)) = self.named(&menu, mx, parent) {
+                        self.resize_own(&p, px, vertical(px, top, bottom - top));
+                    }
+                }
+                if let Some((frame, fx)) = self.named(&menu, mx, "Adventure Enemy Frame") {
+                    let (t, b) = vertical_bounds(fx);
+                    let k = ((bottom - top - 8.0) / (b - t)).min(1.0);
+                    self.scale_about(&frame, fx, [left(fx) + width(fx) / 2.0, t], k);
+                    let shifted = self.now(&frame, &fx).unwrap_or(fx);
+                    let down = (top + 4.0) - vertical_bounds(shifted).0;
+                    self.map_rects(&frame, shifted, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + down, b - t) });
+                }
+                if let Some((log, lx)) = self.named(&menu, mx, "Adventure Log") {
+                    let (lt, lb) = vertical_bounds(lx);
+                    let dy = bottom + 2.0 - lt;
+                    if dy < 0.0 {
+                        if let Some((view, vx)) = self.named(&log, lx, "Scroll Rect") {
+                            if let Some((list, cx)) = self.named(&view, vx, "Contents") {
+                                self.map_rects(&list, cx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+                            }
+                            let (vt, vb) = vertical_bounds(vx);
+                            self.resize_own(&view, vx, vertical(vx, vt + dy, vb - vt - dy));
+                        }
+                        self.resize_own(&log, lx, vertical(lx, lt + dy, lb - lt - dy));
+                    }
+                    if let Some((bar, bx)) = self.named(&log, lx, "Explore Scrollbar") {
+                        self.banish(&bar, bx);
+                    }
+                }
             }
             self.quiet.push("Scroll Rect");
         }
@@ -721,9 +847,12 @@ impl DesktopLayout {
                 tidy(self, &n, 4);
             }
         }
-        // Inventory: equipment and bag cells shrink together (the bag holds 60 cells a page: the game's own paging stays)
+        // Inventory: the bag's 60 cells a page are 15 x 4 (one more column, one row less: the game's own paging stays);
+        // equipment and bag cells shrink together if it is still too tall
         if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
             if let Some((bag, bx)) = self.named(&menu, mx, "Inventory").and_then(|(b, x)| self.named(&b, x, "Inventory")) {
+                self.regrid(&bag, bx, 15, [left(mx) + 20.0, left(mx) + width(mx) - 20.0]);
+                let bx = self.now(&bag, &bx).unwrap_or(bx);
                 let slots: Vec<(Value, Xf)> = children(&bag).into_iter().filter_map(|n| {
                     let at = self.now(&n, &bx)?;
                     (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && visible(at)).then_some((n, at))
@@ -772,8 +901,16 @@ impl DesktopLayout {
                 }
             }
         }
-        // Bestiary: the list's caption is dropped (the arrows say it)
+        // Bestiary: the list's caption is dropped (the arrows say it); the grid ends with its last row shown (see `repage`)
         if let Some((menu, mx)) = self.named_in(page, "Bestiary Menu") {
+            if let Some((grid, gx)) = self.named(&menu, mx, "Bestiary Grid") {
+                let bottom = children(&grid).into_iter().filter(|c| with_go(&go_of(c), |g| g.active && !g.port_hidden).unwrap_or(false))
+                    .filter_map(|c| self.now(&c, &gx)).map(|x| vertical_bounds(x).1).fold(f32::MIN, f32::max);
+                let (t, b) = vertical_bounds(gx);
+                if bottom > t && bottom < b {
+                    self.resize_own(&grid, gx, vertical(gx, t, bottom - t));
+                }
+            }
             let mut caption = vec![];
             self.texts_where(&menu, mx, &|t| t.trim() == "Enemy List", &mut caption);
             for (node, at) in caption {
@@ -792,22 +929,6 @@ impl DesktopLayout {
                 let want_left = left(mx) + width(mx) - 14.0 - 245.0;
                 let (dx, dy) = (want_left - left(tx), vertical_bounds(px).0 + 2.0 - vertical_bounds(tx).0);
                 self.map_rects(&toggle, tx, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, left(r) + dx, width(r)), t + dy, b - t) });
-            }
-        }
-        // every cell grid may shrink (before anything scrolls) when its page does not fit
-        for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
-            let mut found = vec![];
-            for (root, rx) in page {
-                self.named_all(root, *rx, name, &mut found);
-            }
-            for (grid, gx) in found {
-                let cells: Vec<(Value, Xf)> = children(&grid).into_iter().filter_map(|n| {
-                    let at = self.now(&n, &gx)?;
-                    (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
-                }).collect();
-                if cells.len() >= 8 {
-                    self.grids.push(cells);
-                }
             }
         }
         // Settings: the PC resolution buttons mean nothing on a console
@@ -838,8 +959,46 @@ impl DesktopLayout {
                 }
             }
         }
-        // Achievements: the page buttons carry the numbers of their pages
+        // NGU (energy and magic), Beards, Hacks: no line between the title and what follows
+        for name in ["NGU Menu + All NGU", "NGU Menu", "Beard Menu + AllBeardController", "Hacks Menu + HacksController"] {
+            if let Some((title, tx)) = self.named_in(page, name).and_then(|(m, mx)| self.named(&m, mx, "Title Panel")) {
+                self.drop_line(page, &title, vertical_bounds(tx).1);
+            }
+        }
+        // Beards: the drawing shrinks (square) rather than scroll
+        if let Some((image, ix)) = self.named_in(page, "Beard Menu + AllBeardController").and_then(|(m, mx)| self.named(&m, mx, "Beard Image")) {
+            self.grids.push(vec![(image, ix)]);
+        }
+        // Cards: the deck scrolls without a bar; the mayo table's "Toggle." heading gets the width it needs (one line)
+        if let Some((menu, mx)) = self.named_in(page, "Cards Menu") {
+            self.quiet.extend(["Deck Slots", "Cards Menu"]);
+            self.no_block = true;
+            if let Some((toggle, tx)) = self.named(&menu, mx, "Toggle") {
+                let c = center(tx);
+                self.map_rects(&toggle, tx, &|r| horizontal(r, c - 40.0, 80.0));
+            }
+        }
+        // Christmas event and Special Prize: the picture is smaller (same shape), what is under it comes up
+        for (menu, picture, below) in [("Holiday Menu", "SANTA", &["Santa Text", "Naughty Button", "Nice Button"][..]), ("Special Prize Menu", "Image", &["Text", "Button", "Button (1)"][..])] {
+            let Some((m, mx)) = self.named_in(page, menu) else { continue };
+            let Some((img, ix)) = self.named(&m, mx, picture) else { continue };
+            let (t, b) = vertical_bounds(ix);
+            let k = 0.8;
+            self.scale_about(&img, ix, [center(ix), t], k);
+            let dy = -(b - t) * (1.0 - k);
+            for name in below {
+                let Some((n, nx)) = children(&m).into_iter().find_map(|c| {
+                    let cx = self.now(&c, &mx)?;
+                    with_go(&go_of(&c), |g| g.active && g.name == *name).unwrap_or(false).then_some((c, cx))
+                }) else { continue };
+                self.map_rects(&n, nx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+            }
+        }
+        // Achievements: the page buttons carry the numbers of their pages, the cells are 13 x 7 (see `repage`)
         if let Some((menu, mx)) = self.named_in(page, "Achievements Menu") {
+            if let Some((slots, sx)) = self.named(&menu, mx, "Slots") {
+                self.regrid(&slots, sx, 13, [left(mx) + 18.0, left(mx) + width(mx) - 18.0]);
+            }
             for (button, label) in [("Page 1", "Page 1"), ("Page 2", "Page 2")] {
                 if let Some((b, bx)) = self.named(&menu, mx, button) {
                     if let Some((t, _)) = self.named(&b, bx, "Text") {
@@ -847,6 +1006,22 @@ impl DesktopLayout {
                             self.relabel.insert(key, label.to_string());
                         }
                     }
+                }
+            }
+        }
+        // every cell grid may shrink (before anything scrolls) when its page does not fit
+        for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
+            let mut found = vec![];
+            for (root, rx) in page {
+                self.named_all(root, *rx, name, &mut found);
+            }
+            for (grid, gx) in found {
+                let cells: Vec<(Value, Xf)> = children(&grid).into_iter().filter_map(|n| {
+                    let at = self.now(&n, &gx)?;
+                    (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+                }).collect();
+                if cells.len() >= 8 {
+                    self.grids.push(cells);
                 }
             }
         }

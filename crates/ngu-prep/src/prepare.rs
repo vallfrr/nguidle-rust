@@ -151,9 +151,12 @@ pub fn prepare_pc(source: &Path, root: &Path, progress: &mut dyn FnMut(&str)) ->
 }
 
 /// Prepares the Vita data: writes `output/nguidle/ngu.pak`.
+/// `icons`: an optional folder of Steam achievement icons (`<name>.png`, see `tools/fetch-achievement-icons.py`) put in
+/// the archive for the Steam Achievements tab.
 pub fn prepare_vita(
     source: &Path,
     output: &Path,
+    icons: Option<&Path>,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Report> {
     let source = source.canonicalize()?;
@@ -174,6 +177,16 @@ pub fn prepare_vita(
         let summary = unity::export::export(&data, &work)?;
         if !summary.errors.is_empty() {
             return Err(format!("Preparation failed: {}", summary.errors.join("; ")).into());
+        }
+        if let Some(icons) = icons {
+            let into = work.join("tex/steam-achievements");
+            fs::create_dir_all(&into)?;
+            for entry in fs::read_dir(icons)? {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "png") {
+                    fs::copy(&path, into.join(path.file_name().unwrap_or_default()))?;
+                }
+            }
         }
         progress("Building the archive...");
         let staged = fresh(&output.join(".nguidle.partial"))?;
@@ -311,7 +324,7 @@ mod tests {
     #[test]
     fn rejects_a_folder_that_is_not_the_game() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(prepare_vita(dir.path(), &dir.path().join("out"), &mut |_| {}).is_err());
+        assert!(prepare_vita(dir.path(), &dir.path().join("out"), None, &mut |_| {}).is_err());
     }
 
     #[test]

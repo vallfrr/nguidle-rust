@@ -287,7 +287,7 @@ fn both_jobs_prepare_the_real_game() {
     let game = PathBuf::from(std::env::var("NGU_GAME_FOLDER").expect("NGU_GAME_FOLDER"));
     let out = tempfile::tempdir().unwrap();
     let vita =
-        ngu_prep::prepare::prepare_vita(&game, &out.path().join("vita"), &mut |_| {}).unwrap();
+        ngu_prep::prepare::prepare_vita(&game, &out.path().join("vita"), None, &mut |_| {}).unwrap();
     assert!(out.path().join("vita/nguidle/ngu.pak").is_file());
     assert!(vita.count > 3000, "{}", vita.count);
     let app = out.path().join("app");
