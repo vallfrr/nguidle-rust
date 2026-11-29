@@ -139,15 +139,13 @@ struct Atlas {
 }
 
 /// Preferred dimensions of a Text: (width without wrapping, height for `width`).
-pub(crate) fn measure_text(vm: &Vm, comp: &Value, width: Option<f32>, trim: bool) -> Option<(f32, f32)> {
+pub(crate) fn measure_text(vm: &Vm, comp: &Value, width: Option<f32>, tidy: u8) -> Option<(f32, f32)> {
     let t = with_comp(comp, |k| if let CK::Text(t) = &k.k { Some(TextSnap::from(t)) } else { None }).flatten()?;
     if t.text.is_empty() {
         return Some((0.0, 0.0));
     }
     let mut t = t;
-    if trim {
-        t.text.truncate(t.text.trim_end().len());
-    }
+    tidy_text(&mut t.text, tidy);
     let runs = parse_rich(&t.text, t.rich, t.color, t.size as f32, t.style & 1 != 0);
     let fr = pick_pooled(vm, &t.font, false)?;
     let fb = pick_pooled(vm, &t.font, true)?;
@@ -190,6 +188,34 @@ pub(crate) fn measure_text(vm: &Vm, comp: &Value, width: Option<f32>, trim: bool
     Some((max_w, lines as f32 * lh))
 }
 
+
+/// Console layout: a text without its trailing blank lines (`1`), with at most one blank line between paragraphs (`2`),
+/// or with none (`3`). The rows the game left empty on purpose (a gap before a bar) are given back to the page.
+pub(crate) fn tidy_text(text: &mut String, mode: u8) {
+    if mode == 0 {
+        return;
+    }
+    text.truncate(text.trim_end().len());
+    if mode >= 2 {
+        let keep = if mode == 2 { "
+
+" } else { "
+" };
+        while text.contains("
+
+
+") || (mode == 3 && text.contains("
+
+")) {
+            *text = text.replace(if mode == 3 { "
+
+" } else { "
+
+
+" }, keep);
+        }
+    }
+}
 
 fn pick_pooled(vm: &Vm, font: &Value, bold: bool) -> Option<(usize, Rc<fontdue::Font>)> {
     let _ = vm;
@@ -239,6 +265,8 @@ pub struct Renderer {
     console_bar: Option<ConsoleBarArt>,
     console_bar_theme: Option<i32>,
     drawing_overlay: bool,
+    /// scroll bars to paint once the whole page is drawn (they sit in the frame line, over the page's frame pieces)
+    bars: Vec<Value>,
     subframe_seconds: f64,
     /// screen profile regions (`crate::profile`); empty = the whole game space with the `emit` transform
     pub regions: Vec<crate::profile::Region>,
@@ -304,6 +332,7 @@ impl Renderer {
             console_bar: None,
             console_bar_theme: None,
             drawing_overlay: false,
+            bars: vec![],
             subframe_seconds: 0.0,
             regions: vec![],
             defer_layout: false,
@@ -472,6 +501,9 @@ impl Renderer {
                 crate::elog!("  racine {:<28} {:>5} quads {:>9.3?}", n, self.quads.len() - q0, t0.elapsed());
             }
         }
+        for owner in std::mem::take(&mut self.bars) {
+            self.draw_console_bar(vm, &owner);
+        }
         if let (Some(edge), Some(junctions)) = (sidebar_edge, crate::save_slots::frame_junctions(vm)) {
             // The sidebar's top and bottom bolts bridge the seam, above the content frame.
             let clip = Clip { x0: full.x0.max(edge), ..full };
@@ -532,13 +564,15 @@ impl Renderer {
     }
 
     /// Paint the track as part of its own scroll block, within that block's inherited clip and draw order.
-    fn draw_console_bar(&mut self, vm: &mut Vm, owner: &Value, clip: Clip) {
+    fn draw_console_bar(&mut self, vm: &mut Vm, owner: &Value) {
         let Some(region) = vm.eng.desktop_layout.scrollbar_for(owner) else { return };
         let Some((track, handle)) = self.console_bar.as_ref().and_then(|style| style.snapshot(self.console_bar_theme?)) else { return };
         let [x0, y0, x1, y1] = region.track;
         let pan = vm.eng.desktop_layout.pans.get(&region.key).copied().unwrap_or(0.0);
         let (hy, hh) = region.grip(pan);
         let vh = self.vh;
+        // the bar sits in the frame line, outside the scrolled part's own clip
+        let clip = Clip { x0: 0, y0: 0, x1: self.w as i32, y1: self.h as i32 };
         let at = |top: f32, h: f32| Xf { origin: [x0, vh - top], scale: [1.0, 1.0], rot: 0.0, w: x1 - x0, h, pivot: [0.0, 1.0] };
         self.draw_image(vm, &at(y0, y1 - y0), &track, clip, false);
         self.draw_image(vm, &at(hy, hh), &handle, clip, false);
@@ -747,6 +781,9 @@ impl Renderer {
             match d {
                 D::Img(_) if hide_graphic => {}
                 D::Img(mut i) => {
+                    if i.typ == 1 && vm.eng.desktop_layout.frameless(tr) {
+                        i.color[3] = 0.0;
+                    }
                     if let Some(m) = self.tint_for(c) {
                         (0..4).for_each(|k| i.color[k] *= m[k]);
                     }
@@ -754,6 +791,8 @@ impl Renderer {
                     self.draw_image(vm, &x, &i, graphic_clip, focused)
                 }
                 D::Txt(mut t) => {
+                    let tidy = vm.eng.desktop_layout.tidy_mode(tr);
+                    tidy_text(&mut t.text, tidy);
                     if vm.eng.desktop_layout.fits_text(tr) {
                         t.best_fit = true;
                         t.min_size = (t.size * 3 / 4).max(1);
@@ -824,7 +863,7 @@ impl Renderer {
             }
         }
         if self.console_bar_theme.is_some() && !self.drawing_overlay {
-            self.draw_console_bar(vm, tr, clip);
+            self.bars.push(tr.clone());
         }
         // the selection's highlight is drawn on its own image; a control whose graphic is a child (inventory and equipment
         // slots, toggles) gets a frame in the same colour instead, over its children
@@ -1155,7 +1194,7 @@ impl Renderer {
 
     /// Preferred dimensions of a Text: (width without wrapping, height for `width`).
     pub fn measure_text_comp(&mut self, vm: &mut Vm, comp: &Value, width: Option<f32>) -> Option<(f32, f32)> {
-        measure_text(vm, comp, width, false)
+        measure_text(vm, comp, width, 0)
     }
 
     fn layout_text(&mut self, vm: &mut Vm, x: &Xf, t: &TextSnap) -> Option<TextLayout> {
