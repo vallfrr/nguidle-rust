@@ -21,6 +21,7 @@ impl Vm {
         let pj = |raw: &serde_json::value::RawValue| -> J { serde_json::from_str(raw.get()).unwrap_or(J::Null) };
 
         // 1. passive objects: textures, fonts, texts, GameObjects
+        let mut go_components: Vec<(Value, J)> = vec![];
         for (k, raw) in objs.iter() {
             let t = kind(raw);
             match t {
@@ -47,7 +48,8 @@ impl Vm {
                     self.eng.keys.insert(k.to_string(), o);
                 }
                 "GameObject" => {
-                    let v = pj(raw);
+                    let mut v = slim(raw, GAME_OBJECT);
+                    let components = v["d"]["m_Component"].take();
                     let d = &v["d"];
                     let o = new_native(
                         self,
@@ -68,6 +70,7 @@ impl Vm {
                         }),
                     );
                     self.eng.keys.insert(k.to_string(), o.clone());
+                    go_components.push((o.clone(), components));
                     self.eng.gos.push(o);
                 }
                 _ => {}
@@ -76,7 +79,7 @@ impl Vm {
         // sprites (after textures)
         for (k, raw) in objs.iter() {
             if kind(raw) == "Sprite" {
-                let v = pj(raw);
+                let v = slim(raw, SPRITE);
                 let d = &v["d"];
                 let r = &d["m_Rect"];
                 let tex = self.eng.get(&d["m_RD"]["texture"]);
@@ -168,15 +171,10 @@ impl Vm {
             comp_list.push((k.to_string(), o));
         }
         // 3. attach components to GameObjects (m_Component order)
-        for (k, raw) in objs.iter() {
-            if kind(raw) != "GameObject" {
-                continue;
-            }
-            let v = pj(raw);
-            let go = self.eng.keys[*k].clone();
+        for (go, components) in go_components {
             let mut list = vec![];
             let mut tr = Value::Null;
-            for c in v["d"]["m_Component"].as_array().cloned().unwrap_or_default() {
+            for c in components.as_array().cloned().unwrap_or_default() {
                 let cv = self.eng.get(&c["component"]);
                 if cv.is_null() {
                     continue;
@@ -194,7 +192,12 @@ impl Vm {
         // 4. component data (one full parse per object, transient)
         for (k, o) in &comp_list {
             if let Some(raw) = objs.get(k.as_str()) {
-                let v = pj(raw);
+                let v = match kind(raw) {
+                    "Transform" | "RectTransform" => slim(raw, TRANSFORM),
+                    "Canvas" => slim(raw, CANVAS),
+                    "CanvasRenderer" | "Camera" => slim(raw, ENABLED),
+                    _ => pj(raw),
+                };
                 self.fill_component(o, &v);
             }
         }
@@ -457,6 +460,90 @@ impl Vm {
         }
     }
 
+}
+
+/// Keys of a scene object to decode; a key with no sub-keys is decoded whole, the others are skipped unread.
+/// Only the fields the loader reads: the sprites' mesh data, for example, is most of the scene's size.
+struct Keep(&'static str, &'static [Keep]);
+
+const fn whole(name: &'static str) -> Keep {
+    Keep(name, &[])
+}
+
+const GAME_OBJECT: &[Keep] = &[Keep("d", &[whole("m_Name"), whole("m_IsActive"), whole("m_PortHidden"), whole("m_Layer"), whole("m_Tag"), whole("m_Component")])];
+const SPRITE: &[Keep] = &[Keep("d", &[
+    whole("m_Name"), whole("m_Rect"), Keep("m_RD", &[whole("texture")]), whole("m_Border"), whole("m_Pivot"), whole("m_PixelsToUnits"),
+])];
+const TRANSFORM: &[Keep] = &[whole("t"), Keep("d", &[
+    whole("m_Enabled"), whole("m_Father"), whole("m_Children"), whole("m_LocalPosition"), whole("m_LocalScale"), whole("m_LocalRotation"),
+    whole("m_AnchorMin"), whole("m_AnchorMax"), whole("m_Pivot"), whole("m_AnchoredPosition"), whole("m_SizeDelta"),
+])];
+const CANVAS: &[Keep] = &[whole("t"), Keep("d", &[whole("m_Enabled"), whole("m_RenderMode"), whole("m_SortingOrder"), whole("m_OverrideSorting")])];
+const ENABLED: &[Keep] = &[whole("t"), Keep("d", &[whole("m_Enabled")])];
+
+/// Decodes only the `keep` keys of a JSON object (same values as a full parse; absent keys stay absent).
+fn slim(raw: &serde_json::value::RawValue, keep: &'static [Keep]) -> J {
+    use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Seed(&'static [Keep]);
+    impl<'de> DeserializeSeed<'de> for Seed {
+        type Value = J;
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<J, D::Error> {
+            d.deserialize_any(self)
+        }
+    }
+    impl<'de> Visitor<'de> for Seed {
+        type Value = J;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a scene object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<J, A::Error> {
+            let mut out = serde_json::Map::new();
+            while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                match self.0.iter().find(|k| k.0 == key) {
+                    Some(Keep(_, [])) => {
+                        let value = map.next_value::<J>()?;
+                        out.insert(key.into_owned(), value);
+                    }
+                    Some(Keep(_, sub)) => {
+                        let value = map.next_value_seed(Seed(sub))?;
+                        out.insert(key.into_owned(), value);
+                    }
+                    None => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(J::Object(out))
+        }
+        // Anything that is not an object where sub-keys were asked for is kept as decoded.
+        fn visit_unit<E>(self) -> Result<J, E> {
+            Ok(J::Null)
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<J, E> {
+            Ok(J::Bool(v))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<J, E> {
+            Ok(J::from(v))
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<J, E> {
+            Ok(J::from(v))
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<J, E> {
+            Ok(J::from(v))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<J, E> {
+            Ok(J::from(v))
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<J, A::Error> {
+            let mut out = vec![];
+            while let Some(v) = seq.next_element::<J>()? {
+                out.push(v);
+            }
+            Ok(J::Array(out))
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(raw.get());
+    Seed(keep).deserialize(&mut de).unwrap_or(J::Null)
 }
 
 fn tag_name(i: i64) -> String {
