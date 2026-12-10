@@ -333,3 +333,28 @@ fn inventory_bonus_shortcuts_match_interpreter_for_all_types() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires assets and a save from the verified installation"]
+fn enum_labels_use_member_names_through_constrained_calls() {
+    // `constrained. T callvirt Object::ToString` on an enum gives the member name, as the CLI boxes the value first:
+    // item bonus names without their own text, card bonus names and wish difficulties.
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let mut vm = late_game(&dll, &assets, &save);
+    let mut label = |controller: &str, method: &str, value: i32| {
+        let component = vm.eng.user_comps.iter().find_map(|value| {
+            value.as_obj().filter(|obj| vm.types[obj.ty as usize].name == controller).cloned()
+        }).unwrap();
+        let method = vm.find_method(component.ty, method, 2).unwrap();
+        let text = vm.invoke(method, [Value::Obj(component), Value::I32(value)])
+            .unwrap_or_else(|error| panic!("{controller} raised {}", vm.describe(&error)));
+        clr::bcl_core::to_string(&mut vm, &text).unwrap_or_default()
+    };
+    assert_eq!(label("InventoryController", "effectName", 23), "Respawn");
+    assert_eq!(label("InventoryController", "effectName", 6), "GoldDropRNG");
+    assert_eq!(label("InventoryController", "effectName", 1), "Energy Power");
+    assert!(label("WishesController", "difficultyString", 1).contains("EVIL DIFFICULTY WISH"));
+    assert!(!label("CardsController", "getBonusName", 5).chars().all(|c| c.is_ascii_digit()));
+}
