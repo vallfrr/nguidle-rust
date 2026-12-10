@@ -1,5 +1,6 @@
 //! Virtual machine: type registry, calls, execution loop, exceptions.
 mod instructions;
+mod offline_augments;
 mod specializations;
 use specializations::*;
 
@@ -74,6 +75,7 @@ pub struct Vm {
     optimal_score: Option<(Recipe, f32)>,
     achievement_stats: Option<(u32, [Option<Value>; 6])>,
     effective_boss_fields: Option<[(u32, usize); 3]>,
+    augment_cost_fields: Option<offline_augments::AugmentCostFields>,
     equip_spec_fields: Option<EquipSpecFields>,
 }
 
@@ -120,6 +122,7 @@ impl Vm {
             optimal_score: None,
             achievement_stats: None,
             effective_boss_fields: None,
+            augment_cost_fields: None,
             equip_spec_fields: None,
             prof: if std::env::var("CLR_PROF").is_ok() { Some(HashMap::new()) } else { None },
             prof_child: 0,
@@ -140,6 +143,7 @@ impl Vm {
             field_ref(&vm, "PlayerSettings", "rebirthDifficulty")?,
         ]))();
         vm.equip_spec_fields = EquipSpecFields::resolve(&vm);
+        vm.augment_cost_fields = offline_augments::AugmentCostFields::resolve(&vm);
         vm
     }
 
@@ -507,6 +511,7 @@ impl Vm {
                 18 => self.effective_boss_id(base),
                 20 => self.native_equip_spec_bonus(base),
                 21 => self.native_spec_bonus(base),
+                22 if self.eng.live_augment_costs => self.offline_augments(base),
                 // This Update only handles the A/D shortcuts on equipped items.
                 19 if self.slots.get(base).and_then(Value::as_obj).is_some()
                     && !self.eng.keys_edge.contains(&97) && !self.eng.keys_edge.contains(&100) =>
@@ -984,9 +989,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=21) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=22) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 22] = [const { std::sync::atomic::AtomicU64::new(0) }; 22];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 23] = [const { std::sync::atomic::AtomicU64::new(0) }; 23];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {
