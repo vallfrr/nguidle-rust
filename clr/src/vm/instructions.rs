@@ -49,10 +49,16 @@ impl Vm {
             }};
         }
         loop {
-            let op = unsafe { code.ops.get_unchecked(*pc) };
+            let mut op = unsafe { code.ops.get_unchecked(*pc) };
             let cur = *pc;
             *pc += 1;
             self.steps += 1;
+            if let Op::ConstrainedEnum { ty, argc, call } = op {
+                let at = self.slots.len() - argc;
+                let this = self.deref(self.slots[at].clone());
+                self.slots[at] = self.box_value(this, ty);
+                op = call;
+            }
             match op {
                 Op::Nop => {}
                 Op::Ldarg(i) => {
@@ -553,6 +559,7 @@ impl Vm {
                         _ => return self.throw("System.NullReferenceException", "ldelema"),
                     }
                 }
+                Op::ConstrainedEnum { .. } => unreachable!("unwrapped before the match"),
                 Op::Box(t) => {
                     let v = pop!();
                     push!(self.box_value(v, t));

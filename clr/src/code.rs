@@ -93,6 +93,10 @@ pub enum Op {
     Stelem,
     Ldelema,
     Box(Ty),
+    /// `constrained. T callvirt`: when `T` is an enum, `this` (a pointer to the value) is boxed as `T` first, as the
+    /// CLI does for a value type that does not implement the method itself; then `call` runs. `ToString` of an enum
+    /// gives its member name, not its number.
+    ConstrainedEnum { ty: Ty, argc: usize, call: std::boxed::Box<Op> },
     Unbox(Ty),
     Castclass(TyOp),
     Isinst(TyOp),

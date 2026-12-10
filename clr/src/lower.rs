@@ -379,7 +379,22 @@ impl Vm {
             I::Call { param0: src, .. } => self.lower_call(src, false, "call"),
             I::CallConstrained(_, src) | I::CallConstrainedTail(_, src) => self.lower_call(src, true, "constrained"),
             I::CallVirtual { param0: src, .. } => self.lower_call(src, true, "callvirt"),
-            I::CallVirtualConstrained(_, src) | I::CallVirtualTail(src) | I::CallVirtualConstrainedTail(_, src) => self.lower_call(src, true, "callvirt"),
+            I::CallVirtualConstrained(t, src) | I::CallVirtualConstrainedTail(t, src) => {
+                let call = self.lower_call(src, true, "callvirt");
+                let ty = self.prog.ty_of(t);
+                let argc = match &call {
+                    Op::CallVirtExt { argc, .. } => Some(*argc),
+                    Op::CallVirtUser(m) | Op::Call(m) => Some(self.prog.methods[*m as usize].argc),
+                    _ => None,
+                };
+                match (&ty, argc) {
+                    (Ty::User(id), Some(argc)) if argc > 0 && self.types[*id as usize].is_enum => {
+                        Op::ConstrainedEnum { ty, argc, call: std::boxed::Box::new(call) }
+                    }
+                    _ => call,
+                }
+            }
+            I::CallVirtualTail(src) => self.lower_call(src, true, "callvirt"),
             I::CompareEqual => Op::Ceq,
             I::CompareGreater(s) => Op::Cgt(uns(s)),
             I::CompareLess(s) => Op::Clt(uns(s)),
