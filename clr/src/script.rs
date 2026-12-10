@@ -255,6 +255,11 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             vm.forget_wall_clock();
             continue;
         }
+        if p[0] == "live_augment_costs" {
+            // live_augment_costs,1: the browser host's augment catch-up prices (ADR 0017)
+            vm.eng.live_augment_costs = p[1] == "1";
+            continue;
+        }
         if p[0] == "skip" {
             // skip,<seconds>: the host was away for that long (a hidden tab, a sleeping computer): the next step applies
             // the game's offline progress for it

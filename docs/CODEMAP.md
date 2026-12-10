@@ -65,6 +65,7 @@ This index covers first-party tracked Rust source files. The source file names i
 - `clr/src/save_slots/hosted.rs` — Saves leased from a host (a server, for example): lease requests, import and export.
 - `clr/src/save_slots/storage.rs` — Save files, metadata, and autosave persistence.
 - `clr/src/unity/schedule.rs` — Managed delayed invocations and coroutines.
+- `clr/src/vm/offline_augments.rs` — Augment catch-up at the running game's prices, browser host only (ADR 0017).
 - `clr/src/vm/specializations.rs` — Game-specific VM accelerators.
 - `crates/cil-interp/src/lib.rs` — Host-independent frame execution and scalar arithmetic.
 - `crates/ngu-prep/src/dirs.rs` — Per-system data folders for the application (`NGUIdleRustEngine`).

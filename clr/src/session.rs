@@ -306,6 +306,11 @@ impl Session {
         self.vm.hosted_autosave_label(message)
     }
 
+    /// Make the game's augment catch-up charge what the running game charges (ADR 0017). The browser host turns it on.
+    pub fn set_live_augment_costs(&mut self, on: bool) {
+        self.vm.eng.live_augment_costs = on;
+    }
+
     /// Install the staged upload `name` into the empty numbered `slot`.
     pub fn import_hosted_save(&mut self, name: &str, slot: usize) -> Result<(), String> {
         self.vm.import_hosted_save(name, slot)

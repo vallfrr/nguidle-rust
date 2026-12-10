@@ -306,6 +306,8 @@ impl Program {
                             && typedef_name(&self.res, ti) == "InventoryController" => 20,
                         "specBonus" if m.signature.parameters.len() == 1
                             && typedef_name(&self.res, ti) == "InventoryController" => 21,
+                        "augmentOfflineProgress" if m.signature.parameters.len() == 1
+                            && typedef_name(&self.res, ti) == "Character" => 22,
                         _ => 0,
                     },
                 });

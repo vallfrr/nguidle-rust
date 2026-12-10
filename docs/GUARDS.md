@@ -25,6 +25,7 @@ The interpreter identifies the following game methods in `clr/src/program.rs` an
 | 19 | LoadoutController.Update | Skip shortcut processing when the relevant keys are absent. Covered by the boss and loadout test. |
 | 20 | InventoryController.equipSpecBonus | Native fast path with fallback. Covered for the saved weapon and all 52 bonus types, enabled and disabled inventory, by `inventory_bonus_shortcuts_match_interpreter_for_all_types`. |
 | 21 | InventoryController.specBonus | Native fast path with fallback. Covered for equipped items and all 52 bonus types, enabled and disabled inventory, by the same test. |
+| 22 | Character.augmentOfflineProgress | Browser host only (`live_augment_costs`): the catch-up at the running game's prices, a deliberate change (ADR 0017), not a shortcut. Unit tests in `clr/src/vm/offline_augments.rs`; compared with an hour of play in ADR 0017. |
 
 The named tests use prepared game data and a suitable save. They compare specific scenarios and do not prove that all possible inputs behave identically. Guard 1 was removed because the skipped updates changed the stored UI state. The remaining guards need broader evidence.
 
