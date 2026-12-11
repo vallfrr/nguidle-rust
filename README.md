@@ -28,7 +28,7 @@ Install the Rust MSVC toolchain, the Visual Studio C++ build tools and Python
 
 ```powershell
 python -B tools/setup
-$gameData = Read-Host 'Path to NGUIdle_Data'
+$gameData = Read-Host 'Path to the NGU IDLE folder (the one with NGUIdle.exe)'
 python -B tools/doctor --game-dir $gameData
 .\tools\prepare-pc.ps1 -GameData $gameData
 ```

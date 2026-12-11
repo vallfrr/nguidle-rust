@@ -136,7 +136,8 @@ pub fn hide_unavailable_online_ui(objects: &mut Map<String, Value>) {
             Some("Info Menu + Controller") => {
                 matches!(
                     name,
-                    "Discord" | "Kart Promo Button" | "SteamMtx" | "Itopod Names List"
+                    // "Kart Promo Button" stays: on Steam it gives the one-time free spins and portraits offline.
+                    "Discord" | "SteamMtx" | "Itopod Names List"
                 )
             }
             Some("Settings Panel 2") => name == "Check For Updates",

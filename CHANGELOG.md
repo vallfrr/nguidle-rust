@@ -2,36 +2,60 @@
 
 ## [Unreleased]
 
+- Fix: the game's Save Game button pays its 200 AP once every 23 hours, as in the original, before the save slots open (ADR 0019). The full-game script checks it.
+- Fix: Info 'n Stuff shows the Steam "Ooh, Free Stuff!" button again (7 free spins and two portraits, once): it needs no network (ADR 0019). Prepared data must be prepared again to show it.
+- Fix: texts are placed like Unity's (ADR 0020): a text ending with a new line sits half a line higher (Sellout Shop), only the lines kept by Truncate are aligned ("Toggle" on the Cards panel), line heights are whole pixels (Stat Breakdowns no longer drifts) and a space ending a line in the text keeps its place in right alignment.
+- Fix: `tools/fullgame-wasm.sh` runs again on Node 20 and later (WASI `version` option).
+- `OfflineProbe.cs` can capture each opened menu (`NGU_OFFLINE_PROBE_SHOTS`), to compare the display with the original.
+
+## [0.12.22] - 2026-12-10
+
+- Fix: a constrained call on an enum boxes the value first, so the game shows names where it prints an enum ("Respawn", not "23"; card bonuses, wish difficulty, enemy type) (ADR 0018).
+
+## [0.12.21] - 2026-12-10
+
+- A host can make the game's augment catch-up charge what the running game charges (`Session::set_live_augment_costs`, ADR 0017); the browser host does.
+
+## [0.12.4] - 2026-11-27
+
 - Time the host was away (a hidden browser tab, a computer that slept, a suspended console) is applied as the game's own offline progress when the game runs again, in a few milliseconds (ADR 0016); the game's "You were offline" screen is not shown for it, only after opening a save. `Vm::host_frame` is called by the hosts; scripts have `skip,<seconds>` and console scenarios `<tick> away <seconds>`. Saves written by the port are now stamped with the current time like the game's own saves (a page reloaded after a session no longer counted that session twice).
 
+## [0.12.2] - 2026-11-27
+
 - Fix: `GetComponentInChildren` goes on into the children of an inactive object, like the original, so that the energy purchases and beast quest menus open on an early save without an exception (ADR 0015). `OfflineProbe.cs` can open menus (`NGU_OFFLINE_PROBE_MENUS`).
-
 - Remove the import of old internal-format Vita saves (`legacy-save` feature, `clr convert-legacy-save`): nobody used that format. Migration: none.
-
-
 - Fix: a float `+ - * /` directly followed by an integer conversion is computed in double precision, like the original runtime. `(int)((float)22560 * 0.9f)` is 20,303 in the original and was 20,304 here, which shifted the beast-quest timer by one second per threshold passed (ADR 0014). Found by comparing offline progress with the original.
-
 - Add `tools/guard-frames.sh` (what each interpreter shortcut is worth per frame on the console scenarios) and the evidence table of `docs/GUARDS.md`.
-
 - `NGU_GUARD_OFF=3,12` disables only those interpreter shortcuts; `NGU_GUARD_TABLE=1 tools/longrun.sh` plays once per shortcut with only it disabled and prints what each is worth (extra interpreted instructions, time) and whether the final save changes.
 - `NGU_GUARD_STATS=1 clr <dll> play ...` prints how many times each interpreter shortcut answered; `tools/longrun.sh` shows it for its guarded run.
 - Add the offline probe and `compare_saves.py` to compare the original and the port field by field after opening a save (see `tools/oracle/README.md`); the offline progress and the shortcut-free long run match, see `docs/FIDELITY.md`.
 - Add the full-game script: `just full-game [hours]` (`clr <dll> fullgame <prepared> [report] [hours]`) plays every menu, a long progression, saves, offline progress and every console-mode element on the real game and prints OK / KO / SKIP per step. `Engine::exceptions` counts the game exceptions reported. `tools/fullgame-wasm.sh` plays it as WebAssembly (the web build), `tools/longrun.sh` runs the long game with and without the interpreter shortcuts and compares the final saves, and the developer steps `open` and `clock` open a save like the game and set its clock.
-
 - Add an "Open saves folder" button, top right of the save and load screens of the PC app. It shows the saves folder in the system file manager. A host opts in with `vm.eng.open_folder` (the web and Vita hosts do not, so they do not show it).
+
+## [0.12.0] - 2026-11-27
 
 - Remove the Python preparation tools (`tools/nguprep.py`, `tools/pack.py`, `tools/verify_game_data.py`, their tests and `tools/requirements-prep.txt`). `ngu-prepare` (crate `ngu-prep`) does their jobs: `verify GAME_FOLDER`, `export GAME_FOLDER OUTPUT` (prepared folder), `vita` and `web`, next to `pc`. `just prepare-data` and `just verify-data` call it; `just pack-data` becomes `just vita-data`. Migration: pass the NGU IDLE folder (with `UnityPlayer.dll`, needed to decode the sounds), not only `NGUIdle_Data`; the optional icon script now needs only `tools/requirements-icons.txt` (Pillow).
 
-- Run the original assembly through the interpreter on all builds. Remove the translator and use local replay references to check saves, game state and number formatting.
+## [0.10.0] - 2026-11-26
 
-- Add the PC window budgets (`budgets.json`) and `tools/pc_budget.py` / `just pc-perf` to check them (manual: needs a display and game data).
-- Make the host-leased save mode generic: `browser_*` and `import_browser_save` become `hosted_*` and `import_hosted_save`, and `Session` now exposes them, with `text_field` and `take_resolution_request_after`, so a port no longer needs `Session::vm()`. Migration: rename the calls.
+- Rename the `legacy-vita-save` feature to `legacy-save` and the `convert-vita-save` command to `convert-legacy-save`: the engine carries no platform name. Migration: use the new names.
 
-- Remove the compile-time `target_os = "vita"` code from the engine. A host chooses its tuning at run time with `host_platform::set_host_tuning` or the C function `ngu_set_host_tuning` (background autosave, single-writer storage, startup fonts worker, layout timing). `ngu_layout_us` is always available. Migration: a Vita-like host calls `ngu_set_host_tuning(15)` before `ngu_init`; the environment variables `NGU_VITA_SAVE_DIR`, `NGU_VITA_PROFILE` and `NGU_TEST_VITA_ASSETS` become `NGU_SAVE_DIR`, `NGU_PROFILE` and `NGU_TEST_PREPARED_ASSETS`.
+## [0.9.0] - 2026-11-26
 
 - Add `Session::run_script` and `Session::inspect` (menus, visible texts, reachable controls) so a port's own tests no longer need `Session::vm()`.
 
-- Rename the `legacy-vita-save` feature to `legacy-save` and the `convert-vita-save` command to `convert-legacy-save`: the engine carries no platform name. Migration: use the new names.
+## [0.8.0] - 2026-11-26
+
+- Remove the compile-time `target_os = "vita"` code from the engine. A host chooses its tuning at run time with `host_platform::set_host_tuning` or the C function `ngu_set_host_tuning` (background autosave, single-writer storage, startup fonts worker, layout timing). `ngu_layout_us` is always available. Migration: a Vita-like host calls `ngu_set_host_tuning(15)` before `ngu_init`; the environment variables `NGU_VITA_SAVE_DIR`, `NGU_VITA_PROFILE` and `NGU_TEST_VITA_ASSETS` become `NGU_SAVE_DIR`, `NGU_PROFILE` and `NGU_TEST_PREPARED_ASSETS`.
+
+## [0.7.0] - 2026-11-25
+
+- Make the host-leased save mode generic: `browser_*` and `import_browser_save` become `hosted_*` and `import_hosted_save`, and `Session` now exposes them, with `text_field` and `take_resolution_request_after`, so a port no longer needs `Session::vm()`. Migration: rename the calls.
+
+## [0.6.0] - 2026-11-25
+
+- Run the original assembly through the interpreter on all builds. Remove the translator and use local replay references to check saves, game state and number formatting.
+- Add the PC window budgets (`budgets.json`) and `tools/pc_budget.py` / `just pc-perf` to check them (manual: needs a display and game data).
 
 ## [0.5.0]
 

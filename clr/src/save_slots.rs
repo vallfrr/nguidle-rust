@@ -234,6 +234,35 @@ pub(crate) fn game_call(
     })
 }
 
+/// The game's Save Game button (`OpenFileDialog.startSaveStandalone`) pays 200 AP once every 23 hours before it opens its
+/// file dialog, even when the player then cancels it. The save screen replaces that button, so it pays the same way
+/// with the game's own methods (ADR 0019).
+fn daily_save_bribe(vm: &mut Vm) {
+    let Some(dialog) = game_component(vm, "OpenFileDialog") else { return };
+    let field = |vm: &Vm, value: &Value, ty: &str, name: &str| {
+        crate::vm::field_ref(vm, ty, name).and_then(|slot| crate::vm::read_field(value, slot))
+    };
+    let Some(character) = field(vm, &dialog, "OpenFileDialog", "character") else { return };
+    let Some(settings) = field(vm, &character, "Character", "settings") else { return };
+    let Some(timer) = field(vm, &settings, "PlayerSettings", "dailySaveRewardTime") else { return };
+    let Some(Value::F64(elapsed)) = field(vm, &timer, "PlayerTime", "totalseconds") else { return };
+    // `blt.un` in the original: a NaN timer pays too.
+    if elapsed < 82800.0 {
+        return;
+    }
+    if game_call(vm, &timer, "reset", vec![]).is_err() {
+        return;
+    }
+    let Ok(ap) = game_call(vm, &character, "addAP", vec![Value::I32(200)]) else { return };
+    let message = format!(
+        "You (tried) to manually save your file today! Here's {} AP as a bribe!",
+        crate::dev::show(vm, &ap)
+    );
+    if let Some(tooltip) = field(vm, &dialog, "OpenFileDialog", "tooltip") {
+        let _ = game_call(vm, &tooltip, "showTooltip", vec![Value::Str(message.into()), Value::F32(3.0)]);
+    }
+}
+
 fn write_current(vm: &mut Vm, path: &Path) -> Result<(), String> {
     let data = current_snapshot(vm)?;
     atomic_write(path, data.as_bytes())
@@ -1402,6 +1431,9 @@ pub(crate) fn click(vm: &mut Vm, go: &Value, x: f32) -> bool {
     let mut state = std::mem::take(&mut vm.eng.save_slots);
     let dir = PathBuf::from(&vm.eng.save_dir);
     let handled = if let Some((mode, from_title)) = mode {
+        if mode == Mode::Save && !from_title {
+            daily_save_bribe(vm);
+        }
         if mode != Mode::Achievements || state.mode != Some(Mode::Achievements) {
             open(vm, &mut state, &dir, mode, from_title);
         }
