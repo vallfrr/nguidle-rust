@@ -1274,7 +1274,8 @@ impl Renderer {
             }
             lines_out.push(cur);
             let m = fr.1.horizontal_line_metrics(base_size * size_scale).unwrap_or(fontdue::LineMetrics { ascent: base_size, descent: 0.0, line_gap: 0.0, new_line_size: base_size * 1.15 });
-            *lh = m.new_line_size.max(base_size * size_scale) * t.line_spacing;
+            // FreeType gives Unity whole-pixel line heights (Stat Breakdowns: 16 px per line, not 15.9).
+            *lh = m.new_line_size.max(base_size * size_scale).round() * t.line_spacing;
         };
         lines = vec![];
         line_h = 0.0;
@@ -1300,8 +1301,16 @@ impl Renderer {
         }
         let k = size / t.size.max(1) as f32;
         let m = fr.1.horizontal_line_metrics(size).unwrap_or(fontdue::LineMetrics { ascent: size * 0.9, descent: -size * 0.2, line_gap: 0.0, new_line_size: size * 1.15 });
-        // Unity ignores trailing empty lines (text ending with "\n") for vertical alignment (verified: shop button)
-        let shown = lines.len() - lines.iter().rev().take_while(|l| l.is_empty()).count().min(lines.len().saturating_sub(1));
+        // Truncate (Unity): a line is kept when its letters fit in the rectangle (the first always), and only the kept
+        // lines are aligned, empty last lines included ("Toggle." on the Cards panel, Sellout Shop titles ending
+        // with "\n", the three Gold Diggers GPS lines; compared with the original). Overflow aligns every line but
+        // the empty last ones.
+        let shown = if t.vov == 0 {
+            let fit = ((rh - size + 0.5) / line_h).floor().max(0.0) as usize + 1;
+            lines.len().min(fit)
+        } else {
+            lines.len() - lines.iter().rev().take_while(|l| l.is_empty()).count().min(lines.len().saturating_sub(1))
+        };
         let block_h = shown as f32 * line_h;
         let (ha, va) = (t.align % 3, t.align / 3);
         let top = -x.pivot[1] * x.h + x.h;
@@ -1312,15 +1321,18 @@ impl Renderer {
             _ => top - (rh - block_h),
         };
         let mut glyphs = vec![];
-        for (li, line) in lines.iter().enumerate() {
+        for (li, line) in lines.iter().enumerate().take(if t.vov == 0 { shown } else { lines.len() }) {
             let lw: f32 = line.iter().map(|c| c.1).sum();
-            let lw = if line.last().map(|c| runs[c.0].ch == ' ').unwrap_or(false) { lw - line.last().unwrap().1 } else { lw };
+            // The space where a line wraps is not aligned; a space the text itself ends a line with is (Stat Breakdowns
+            // labels "Modifier: " keep their gap before the right edge).
+            let wrapped = line.last().is_some_and(|c| runs.get(c.0 + 1).is_some_and(|next| next.ch != '\n'));
+            let lw = if wrapped && line.last().map(|c| runs[c.0].ch == ' ').unwrap_or(false) { lw - line.last().unwrap().1 } else { lw };
             let x0 = match ha {
                 0 => left,
                 1 => left + (rw - lw) * 0.5,
                 _ => left + rw - lw,
             };
-            let base_y = y0 - li as f32 * line_h - m.ascent;
+            let base_y = y0 - li as f32 * line_h - m.ascent.round();
             let mut pen = x0;
             for &(ri, adv) in line {
                 let r = &runs[ri];

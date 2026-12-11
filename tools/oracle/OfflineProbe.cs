@@ -14,6 +14,7 @@ using UnityEngine;
 //   NGU_OFFLINE_PROBE_OUTPUT  output prefix: <prefix>.info.txt and <prefix>.<seconds>.sav
 //   NGU_OFFLINE_PROBE_WAITS   comma-separated seconds after the load, default "0"
 //   NGU_OFFLINE_PROBE_MENUS   comma-separated menu numbers to open after the load; the result of each goes to the info file
+//   NGU_OFFLINE_PROBE_SHOTS   optional folder: a screenshot of each opened menu, <folder>/<NN>.png, to compare the display
 [BepInPlugin("org.nguidle.reference.offline", "NGU offline probe", "1.0.0")]
 public class OfflineProbe : BaseUnityPlugin
 {
@@ -86,6 +87,13 @@ public class OfflineProbe : BaseUnityPlugin
         if (!String.IsNullOrEmpty(menus))
         {
             // Opens the listed menus (MenuSwapper.swapMenu) and records whether the game raised an exception.
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("NGU_OFFLINE_PROBE_SHOTS")))
+            {
+                // "On To The Game!": the offline screen would cover every capture. The game opens it a moment after the load.
+                yield return new WaitForSecondsRealtime(2f);
+                AccessTools.Method(AccessTools.TypeByName("OfflineProgressSplashScreen"), "closeScreen").Invoke(Only("OfflineProgressSplashScreen"), null);
+                yield return new WaitForSecondsRealtime(0.5f);
+            }
             var swapper = Only("MenuSwapper");
             var swap = AccessTools.Method(AccessTools.TypeByName("MenuSwapper"), "swapMenu");
             foreach (string item in menus.Split(','))
@@ -93,6 +101,12 @@ public class OfflineProbe : BaseUnityPlugin
                 try { swap.Invoke(swapper, new object[] { int.Parse(item, CultureInfo.InvariantCulture) }); File.AppendAllText(info, "menu " + item + ": ok" + Environment.NewLine); }
                 catch (Exception e) { File.AppendAllText(info, "menu " + item + ": exception " + (e.InnerException ?? e).GetType().Name + Environment.NewLine); }
                 yield return new WaitForSecondsRealtime(0.5f);
+                string shots = Environment.GetEnvironmentVariable("NGU_OFFLINE_PROBE_SHOTS");
+                if (!String.IsNullOrEmpty(shots))
+                {
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots, int.Parse(item, CultureInfo.InvariantCulture).ToString("00") + ".png"));
+                    yield return new WaitForSecondsRealtime(0.5f);
+                }
             }
         }
         string waits = Environment.GetEnvironmentVariable("NGU_OFFLINE_PROBE_WAITS");

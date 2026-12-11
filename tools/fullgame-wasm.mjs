@@ -10,6 +10,7 @@ if (!wasmPath || !data || !work) {
 }
 mkdirSync(work, { recursive: true });
 const wasi = new WASI({
+  version: "preview1", // required from Node 20
   args: ["clr", "/data/Assembly-CSharp.dll", "fullgame", "/data", "/work/report.txt", hours],
   env: { NGU_FULLGAME_WORK: "/work/run" },
   preopens: { "/data": data, "/work": work },

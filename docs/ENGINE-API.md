@@ -23,6 +23,7 @@ for the repository).
 | `FixedStep`, `STEP_SECONDS`, `GAME_WIDTH`, `GAME_HEIGHT`, `TEXTURE_ATLAS` | `platform-api` | logic time and fixed numbers |
 | `testing::ScriptedEngine` | `platform-api` | a synthetic engine for tests without game files |
 | `Session`, `SessionConfig`, `SessionError` | `clr::session` | the real engine behind `Engine`; one per process |
+| `Session::hosted_*`, `import_hosted_save`, `at_home`, `set_live_augment_costs` | `clr::session` | a host that keeps the saves itself (the web port's server): slot leases, imports and exports, save-screen messages, the autosave label, and the augment catch-up at running prices (ADR 0017) |
 | `Host`, `Script`, `Step`, `Report` | `ngu-headless` | the reference port and its script format |
 
 ## C ABI (`clr::capi`, declared by the port's own header, for example `nguidle-vita/engine_api.h`)

@@ -113,10 +113,25 @@ pub fn run(vm: &mut Vm, opts: &Options) -> Vec<Check> {
     let gain = after.zip(start).map(|(a, s)| a - s);
     r.check("60 s of progress", gain.is_some_and(|g| (50.0..=66.0).contains(&g)), format!("gained {gain:?} (original: 58)"));
 
+    // The original's Save Game button pays 200 AP once every 23 hours, even if the file dialog is cancelled (ADR 0019).
+    steps(vm, &["set,Character.settings.dailySaveRewardTime.totalseconds,90000"]);
+    let ap = |vm: &mut Vm| number(vm, "Character.arbitrary.curArbitraryPoints");
+    let before = ap(vm);
+    steps(vm, &["click,Save Game", "w,2"]);
+    let paid = ap(vm);
+    steps(vm, &["click,Main Menu", "w,2", "click,Save Game", "w,2"]);
+    let again = ap(vm);
+    steps(vm, &["click,Main Menu", "w,2"]);
+    r.check(
+        "daily save reward",
+        before.zip(paid).is_some_and(|(b, p)| p - b == 200.0) && paid == again,
+        format!("AP {before:?} -> {paid:?} -> {again:?}"),
+    );
+
     // 3. Open every menu in the new game, as it is (the original raises nothing), then unlock every feature and do it again.
     let roots = crate::dev::menu_roots(vm);
     let before = vm.eng.exceptions;
-    let (shown, empty) = open_every_menu(vm);
+    let (shown, _) = open_every_menu(vm);
     r.check("menus of a new game without exception", roots.len() >= 50 && vm.eng.exceptions == before, format!("{shown} of {} menus opened, {} exceptions", roots.len(), vm.eng.exceptions - before));
     let lines: Vec<&str> = UNLOCK.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     steps(vm, &lines);
