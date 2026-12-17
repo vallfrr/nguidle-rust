@@ -943,7 +943,15 @@ impl Vm {
     }
 
     // ---------------------------------------------------------------- events
+    /// UI events (clicks, toggles, typed text) answer the player: what they change is shown at once, as in the original.
+    /// Meters only glide between game ticks (motion.rs); a page switch that hands a bar to another fruit must not glide.
     pub fn invoke_event(&mut self, ev: &Value, args: Vec<Value>) {
+        let clock = self.eng.motion.clock.take();
+        self.invoke_event_now(ev, args);
+        self.eng.motion.clock = clock;
+    }
+
+    fn invoke_event_now(&mut self, ev: &Value, args: Vec<Value>) {
         let (pcs, rts): (Vec<usize>, Vec<Deleg>) = match with_comp(ev, |c| match &c.k {
             CK::Event(e) => Some((e.persistent.len(), e.runtime.clone())),
             _ => None,

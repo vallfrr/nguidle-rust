@@ -32,6 +32,26 @@ void main() {
     gl_FragColor = texture2D(tex, vuv) * vcolor;
 }"#;
 
+/// Enlarged sprites keep the hard edges of their pixels (clr `render::sharp_texel`, same formula); the plain shader
+/// above is the fallback for a driver without derivatives.
+const FRAGMENT_SHARP: &str = r#"#version 100
+#extension GL_OES_standard_derivatives : enable
+precision mediump float;
+varying highp vec2 vuv;
+varying lowp vec4 vcolor;
+uniform sampler2D tex;
+uniform highp vec2 texsize;
+void main() {
+    highp vec2 uv = vuv;
+    if (texsize.x > 0.0) {
+        highp vec2 p = vuv * texsize;
+        highp vec2 b = clamp(fwidth(p), 1e-5, 1.0);
+        highp vec2 t = p - 0.5 * b;
+        uv = (floor(t) + 0.5 + clamp((fract(t) - (1.0 - b)) / b, 0.0, 1.0)) / texsize;
+    }
+    gl_FragColor = texture2D(tex, uv) * vcolor;
+}"#;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Vert {
@@ -43,6 +63,7 @@ struct Vert {
 #[repr(C)]
 struct Uniforms {
     screen: (f32, f32),
+    texsize: (f32, f32),
 }
 
 /// Quads per upload: 16-bit indices address 65,536 vertices.
@@ -99,11 +120,16 @@ struct Stage {
 impl Stage {
     fn new(vm: &'static mut Vm, o: &Options) -> Stage {
         let mut ctx = window::new_rendering_backend();
+        let meta = || ShaderMeta {
+            images: vec!["tex".to_string()],
+            uniforms: UniformBlockLayout { uniforms: vec![UniformDesc::new("screen", UniformType::Float2), UniformDesc::new("texsize", UniformType::Float2)] },
+        };
         let shader = ctx
-            .new_shader(
-                ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
-                ShaderMeta { images: vec!["tex".to_string()], uniforms: UniformBlockLayout { uniforms: vec![UniformDesc::new("screen", UniformType::Float2)] } },
-            )
+            .new_shader(ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT_SHARP }, meta())
+            .or_else(|e| {
+                eprintln!("[gl] sharp sprites unavailable ({e:?}), plain bilinear");
+                ctx.new_shader(ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT }, meta())
+            })
             .expect("shader");
         let pipeline = ctx.new_pipeline(
             &[BufferLayout::default()],
@@ -516,7 +542,14 @@ impl EventHandler for Stage {
                 if cx1 > cx0 && cy1 > cy0 {
                     self.ctx.apply_scissor_rect(cx0, h as i32 - cy1, cx1 - cx0, cy1 - cy0);
                     self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.vbuf], index_buffer: self.ibuf, images: vec![tex] });
-                    self.ctx.apply_uniforms(UniformsSource::table(&Uniforms { screen: (w, h) }));
+                    // the glyph atlas and nearest textures are drawn pixel for pixel already
+                    let texsize = if q0.nearest || q0.tex == TEX_ATLAS || q0.tex == TEX_WHITE {
+                        (0.0, 0.0)
+                    } else {
+                        let (tw, th) = self.ctx.texture_size(tex);
+                        (tw as f32, th as f32)
+                    };
+                    self.ctx.apply_uniforms(UniformsSource::table(&Uniforms { screen: (w, h), texsize }));
                     self.ctx.draw((i * 6) as i32, ((j - i) * 6) as i32, 1);
                 }
                 i = j;
