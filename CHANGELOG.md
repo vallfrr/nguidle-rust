@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.12.24] - 2026-12-17
+
 - Fix: the Yggdrasil fruit bars no longer slide from one fruit to another when Page 1, 2 or 3 is clicked; anything a click changes is shown at once (ADR 0021).
 - Enlarged sprites stay sharp instead of blurring (sharp bilinear sampling in the software, PC and browser renderers); at the original size nothing changes (ADR 0021).
 - Developer mode: `get`, `set` and `call` paths accept list elements (`fruits[0]`).
+## [0.12.23] - 2026-12-11
+
 - Fix: the game's Save Game button pays its 200 AP once every 23 hours, as in the original, before the save slots open (ADR 0019). The full-game script checks it.
 - Fix: Info 'n Stuff shows the Steam "Ooh, Free Stuff!" button again (7 free spins and two portraits, once): it needs no network (ADR 0019). Prepared data must be prepared again to show it.
 - Fix: texts are placed like Unity's (ADR 0020): a text ending with a new line sits half a line higher (Sellout Shop), only the lines kept by Truncate are aligned ("Toggle" on the Cards panel), line heights are whole pixels (Stat Breakdowns no longer drifts) and a space ending a line in the text keeps its place in right alignment.
