@@ -1542,6 +1542,16 @@ pub fn load_png_bytes(b: &[u8]) -> Option<Tex> {
     Some(Tex { w, h, px })
 }
 
+/// Sharp bilinear: an enlarged sprite keeps the hard edges of its pixels, blended over one screen pixel instead of the
+/// whole texel, so the art does not blur. `texels` is the texel span of one screen pixel; at 1 or more (original size,
+/// reduced) the position is unchanged and the sampling stays the plain bilinear of Unity. Same formula in the GPU shaders.
+pub fn sharp_texel(p: f32, texels: f32) -> f32 {
+    let b = texels.clamp(1e-5, 1.0);
+    let t = p - 0.5 * b;
+    let f = t - t.floor();
+    t.floor() + 0.5 + ((f - (1.0 - b)) / b).clamp(0.0, 1.0)
+}
+
 fn sample(t: &Tex, u: f32, v: f32) -> [f32; 4] {
     let (x, y) = (u - 0.5, v - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
@@ -1671,6 +1681,12 @@ fn raster_band(c: &Ctx, fb: &mut [u8], y_off: usize) {
         }
         let inv = [v[1] / det, -v[0] / det, -u[1] / det, u[0] / det];
         let tex: Option<&Tex> = c.texs[qi].as_deref();
+        // texels per screen pixel (the shaders' fwidth), for sharp_texel
+        let span = |k: usize, size: usize| {
+            let (ds, dt) = (q.uv[1][k] - q.uv[0][k], q.uv[3][k] - q.uv[0][k]);
+            ((ds * inv[0] + dt * inv[2]).abs() + (ds * inv[1] + dt * inv[3]).abs()) * size as f32
+        };
+        let boxes = tex.map(|t| [span(0, t.w), span(1, t.h)]);
         for py in by0..by1 {
             for px in bx0..bx1 {
                 let (dx, dy) = (px as f32 + 0.5 - o[0], py as f32 + 0.5 - o[1]);
@@ -1687,8 +1703,8 @@ fn raster_band(c: &Ctx, fb: &mut [u8], y_off: usize) {
                         let (tx, ty) = ((uu * ATLAS_SIZE as f32) as usize, (vv * ATLAS_SIZE as f32) as usize);
                         let i = (ty.min(ATLAS_SIZE - 1) * ATLAS_SIZE + tx.min(ATLAS_SIZE - 1)) * 4;
                         [1.0, 1.0, 1.0, c.atlas[i + 3] as f32 / 255.0]
-                    } else if let Some(tx) = tex {
-                        sample(tx, uu * tx.w as f32, vv * tx.h as f32)
+                    } else if let (Some(tx), Some(b)) = (tex, boxes) {
+                        sample(tx, sharp_texel(uu * tx.w as f32, b[0]), sharp_texel(vv * tx.h as f32, b[1]))
                     } else {
                         [1.0; 4]
                     };
@@ -1711,4 +1727,23 @@ fn raster_band(c: &Ctx, fb: &mut [u8], y_off: usize) {
 fn next_gen() -> u32 {
     static G: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     G.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod sharp_tests {
+    use super::sharp_texel;
+
+    #[test]
+    fn original_size_is_plain_bilinear_and_enlarged_pixels_stay_square() {
+        for p in [0.0, 0.3, 1.5, 2.75, 9.99] {
+            assert!((sharp_texel(p, 1.0) - p).abs() < 1e-5);
+            assert!((sharp_texel(p, 2.0) - p).abs() < 1e-5);
+        }
+        // four screen pixels per texel: the inside of texel 2 reads its centre, only the screen pixel on an edge blends
+        for p in [2.2, 2.5, 2.7, 2.8] {
+            assert_eq!(sharp_texel(p, 0.25), 2.5);
+        }
+        assert!(sharp_texel(2.95, 0.25) > 2.5 && sharp_texel(2.95, 0.25) < 3.5);
+        assert_eq!(sharp_texel(3.2, 0.25), 3.5);
+    }
 }

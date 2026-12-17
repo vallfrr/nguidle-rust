@@ -19,13 +19,27 @@ fn resolve(vm: &Vm, path: &str) -> Result<(Value, Option<usize>), String> {
     let mut cur = comp_of(vm, root).ok_or(format!("no component {root}"))?;
     let names: Vec<&str> = it.collect();
     for (i, n) in names.iter().enumerate() {
+        // `fruits[3]`: an element of a list or array field
+        let (n, index) = match n.strip_suffix(']').and_then(|n| n.split_once('[')) {
+            Some((n, k)) => (n, Some(k.parse::<usize>().map_err(|_| format!("{n}: bad index {k}"))?)),
+            None => (*n, None),
+        };
         let Value::Obj(o) = &cur else { return Err(format!("{n}: parent is null or not an object")) };
         let s = field_slot(vm, o, n).ok_or(format!("no field {n} in {}", vm.types[o.ty as usize].name))?;
-        if i + 1 == names.len() {
+        if i + 1 == names.len() && index.is_none() {
             return Ok((cur.clone(), Some(s)));
         }
         let next = o.f.borrow()[s].clone();
-        cur = next;
+        cur = match index {
+            Some(k) => match &next {
+                Value::Obj(l) => match &*l.x.borrow() {
+                    Ext::List(items) | Ext::Arr(items) => items.get(k).cloned().ok_or(format!("{n}[{k}]: out of range"))?,
+                    _ => return Err(format!("{n} is not a list")),
+                },
+                _ => return Err(format!("{n} is null")),
+            },
+            None => next,
+        };
     }
     Ok((cur, None))
 }

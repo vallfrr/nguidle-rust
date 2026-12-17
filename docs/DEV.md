@@ -21,7 +21,7 @@ File paths are absolute (`clr.sh` changes into `clr/`).
 | `inspect,x,y` | nodes under the point (back to front) with components: image (colour, sprite), text, Selectable, Mask, game scripts |
 | `find,<name part>` | GameObjects with tag, active flag and world rectangle |
 | `ultimate` | sets every unlock-like boolean reachable from the scene (see `dev/ultimate.steps`) |
-| `get,Type.field.field` | reads a game value (e.g. `get,Character.bossID`) |
+| `get,Type.field.field` | reads a game value (e.g. `get,Character.bossID`, `get,Character.yggdrasil.fruits[0].seconds` for a list element) |
 | `set,Type.field...,value` | writes (same type as the old value; `true/false` for booleans) |
 | `call,Type[.field].method[,args]` | calls a game method (e.g. `call,ButtonShower.updateButtons`) |
 | `open,<file>` | opens a save the way the game does (`loadintoGame`: offline progress and version updates apply), unlike `l,<file>` which only loads the data |
@@ -64,7 +64,7 @@ To find a field, read the decompiled class (`re/decomp/Assembly-CSharp/<Class>.c
 - `dev/unlock.steps`: closes the tutorial, boss 150, all features unlocked (conditions of `ButtonShower.updateButtons`). Still locked: Advanced Training (array `training.attackTraining[4]`, not settable with `set`).
 
 ## Known limits
-- `set` does not traverse arrays or structs (values are copied).
+- `set` does not traverse structs (values are copied).
 - `swapMenu` raises an exception for menus 3 (Adventure Menu) and 39 (Beard) even when unlocked: to investigate (capture still produced).
 - Developer commands can run before the desktop window opens using `NGU_STEPS`.
 
