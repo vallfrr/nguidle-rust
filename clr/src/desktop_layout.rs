@@ -39,6 +39,8 @@ pub struct DesktopLayout {
     relabel: FxMap<usize, String>,
     /// frames not drawn (a separator removed to win rows)
     frameless: HashSet<usize>,
+    /// parts sized for the rows shown before the page is fitted: they keep their size and take no rows from it
+    rigid: HashSet<usize>,
     /// nodes that slide with the scrolled block of their page (a button that belongs to its content)
     follow: Vec<&'static str>,
     /// rows of the frames' top and bottom lines seen by the last rows_of walk (a gap holding one keeps room for it)
@@ -165,7 +167,7 @@ const LIST_MIN_REAL: f32 = 24.0;
 const GRID_MIN: f32 = 0.56;
 /// Margin above and below the menu list shown by holding L.
 /// share of a page's rows that may be pressed together rather than scrolled
-const SQUEEZE: f32 = 0.12;
+const SQUEEZE: f32 = 0.16;
 
 fn framed(go: &Value) -> bool {
     with_go(go, |g| g.comps.iter().any(|c| {
@@ -330,6 +332,7 @@ impl DesktopLayout {
         self.tidy.clear();
         self.relabel.clear();
         self.frameless.clear();
+        self.rigid.clear();
         self.follow.clear();
         self.grids.clear();
         self.quiet.clear();
@@ -391,6 +394,7 @@ impl DesktopLayout {
         self.tidy.clear();
         self.relabel.clear();
         self.frameless.clear();
+        self.rigid.clear();
         self.follow.clear();
         self.grids.clear();
         self.quiet.clear();
@@ -570,7 +574,7 @@ impl DesktopLayout {
                 page.extend(children(r).into_iter().filter_map(|c| self.now(&c, x).filter(|cx| visible(*cx)).map(|cx| (c, cx))));
             }
         }
-        self.tune(vm, &page);
+        self.tune(vm, &page, v);
         if std::env::var_os("NGU_TREE").is_some() {
             eprintln!("[tree] ----");
             for (r, x) in &page {
@@ -582,7 +586,7 @@ impl DesktopLayout {
             let at = horizontal(xf(vm, &panel), left, right - left);
             page.push((panel, at));
             self.fit(vm, &page, v, &views, false, false);
-        } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v, &views) {
+        } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v) {
             self.fit(vm, &page, v, &views, true, false);
         }
         // where a page's bolt lands on top of one of the player column's on the seam between them, one is enough
@@ -828,6 +832,14 @@ impl DesktopLayout {
         });
     }
 
+    /// The visible cells of a grid.
+    fn cells(&self, grid: &Value, gx: Xf) -> Vec<(Value, Xf)> {
+        children(grid).into_iter().filter_map(|n| {
+            let at = self.now(&n, &gx)?;
+            (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+        }).collect()
+    }
+
     /// Scales a group of cells about the middle of its top edge.
     fn scale_group(&mut self, group: &[(Value, Xf)], k: f32) {
         let Some([x0, y0, x1, _]) = group_bounds(group) else { return };
@@ -845,10 +857,7 @@ impl DesktopLayout {
     /// Lays a grid's visible cells out again in `cols` columns (reading order kept), centred between `area`'s left and
     /// right; columns come closer only if they would not fit.
     fn regrid(&mut self, grid: &Value, gx: Xf, cols: usize, area: [f32; 2]) {
-        let mut cells: Vec<(Value, Xf)> = children(grid).into_iter().filter_map(|n| {
-            let at = self.now(&n, &gx)?;
-            (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
-        }).collect();
+        let mut cells = self.cells(grid, gx);
         if cells.len() < 2 || cols < 2 {
             return;
         }
@@ -868,7 +877,7 @@ impl DesktopLayout {
 
     /// Per-screen adjustments asked by the maintainer (28-29 Nov 2026), made on the page's presented rectangles before
     /// it is fitted: parts that waste rows are tidied, tightened or put away. Everything is found by the game's own names.
-    fn tune(&mut self, vm: &Vm, page: &[(Value, Xf)]) {
+    fn tune(&mut self, vm: &Vm, page: &[(Value, Xf)], target: f32) {
         self.grid_pending = true;
         let tidy = |this: &mut Self, tr: &Value, mode: u8| {
             if let Some(key) = id(tr) {
@@ -958,6 +967,7 @@ impl DesktopLayout {
                     self.frameless.insert(key);
                 }
             }
+            self.uniform = true;
             self.no_block = true;
         }
         // 4G's Sellout Shop: the eight page buttons are two blocks of four, either side of the title; a bought item's name
@@ -1122,9 +1132,28 @@ impl DesktopLayout {
         if let Some((image, ix)) = self.named_in(page, "Beard Menu + AllBeardController").and_then(|(m, mx)| self.named(&m, mx, "Beard Image")) {
             self.grids.push(vec![(image, ix)]);
         }
-        // Cards: the deck scrolls without a bar (pressed, the cards' texts overlap); the mayo table's "Toggle." heading gets the width it needs (one line)
+        // Cards: the whole deck is shown, its cards made smaller together, under its page buttons; the mayo table's "Toggle."
+        // heading gets the width it needs (one line)
         if let Some((menu, mx)) = self.named_in(page, "Cards Menu") {
-            self.quiet.extend(["Deck Slots", "Cards Menu"]);
+            self.quiet.push("Cards Menu");
+            self.no_block = true;
+            if let Some((deck, dx)) = self.named(&menu, mx, "Deck Slots") {
+                let cells = self.cells(&deck, dx);
+                if let Some([x0, y0, x1, y1]) = group_bounds(&cells) {
+                    let k = ((target - EDGE_GAP - y0) / (y1 - y0)).clamp(GRID_MIN, 1.0);
+                    self.scale_group(&cells, k);
+                    for (cell, at) in cells.iter().filter(|_| k < 1.0) {
+                        let mut texts = vec![];
+                        self.texts_where(cell, *at, &|_| true, &mut texts);
+                        self.text_fit.extend(texts.iter().filter_map(|(text, _)| id(text)));
+                    }
+                    self.rigid.insert(id(&deck).unwrap());
+                    let inset = (x1 - x0) * (1.0 - k) / 2.0;
+                    for (button, bx) in self.sel_with_text_where(&menu, mx, &|t| t == "Page 1" || t == "Page 2") {
+                        self.map_rects(&button, bx, &|r| horizontal(r, left(r) + inset, width(r)));
+                    }
+                }
+            }
             if let Some((toggle, tx)) = self.named(&menu, mx, "Toggle") {
                 let c = center(tx);
                 self.map_rects(&toggle, tx, &|r| horizontal(r, c - 40.0, 80.0));
@@ -1162,16 +1191,13 @@ impl DesktopLayout {
             }
         }
         // every cell grid may shrink (before anything scrolls) when its page does not fit
-        for name in ["Slots", "Deck Slots", "Bestiary Grid"] {
+        for name in ["Slots", "Bestiary Grid"] {
             let mut found = vec![];
             for (root, rx) in page {
                 self.named_all(root, *rx, name, &mut found);
             }
             for (grid, gx) in found {
-                let cells: Vec<(Value, Xf)> = children(&grid).into_iter().filter_map(|n| {
-                    let at = self.now(&n, &gx)?;
-                    (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
-                }).collect();
+                let cells = self.cells(&grid, gx);
                 if cells.len() >= 8 {
                     self.grids.push(cells);
                 }
@@ -1272,7 +1298,7 @@ impl DesktopLayout {
     }
 
     /// Settings columns are independent: a button in one column does not occupy a blank row in its neighbours.
-    fn fit_settings_columns(&mut self, vm: &Vm, page: &[(Value, Xf)], target: f32, views: &FxMap<usize, Value>) -> bool {
+    fn fit_settings_columns(&mut self, vm: &Vm, page: &[(Value, Xf)], target: f32) -> bool {
         let Some((menu, x)) = page.iter().find_map(|(root, rect)| {
             std::iter::once((root.clone(), *rect))
                 .chain(children(root).into_iter().filter_map(|child| self.now(&child, rect).map(|at| (child, at))))
@@ -1291,8 +1317,8 @@ impl DesktopLayout {
             let (top, bottom) = vertical_bounds(at);
             let mut solid = Vec::new();
             let mut lists = Vec::new();
-            self.rows_of(vm, &child, at, views, &mut solid, &mut lists);
-            if !lists.is_empty() || bottom - top <= overflow {
+            self.rows_of(vm, &child, at, &FxMap::default(), &mut solid, &mut lists);
+            if bottom - top <= overflow {
                 return false;
             }
             let runs = row_runs([top, bottom], &solid, &lists);
@@ -1318,7 +1344,7 @@ impl DesktopLayout {
         for child in children(&menu) {
             if let Some(at) = self.now(&child, &x) {
                 if let Some(map) = id(&child).and_then(|key| columns.get(&key)) {
-                    self.remap(&child, at, &|y| piecewise(y, map), 0.0);
+                    self.remap_fit(&child, at, &|y| piecewise(y, map), &FxMap::default(), 0.0);
                 }
             }
         }
@@ -1502,9 +1528,7 @@ impl DesktopLayout {
         const BLOCKS: &[(&str, &str)] = &[
             ("Inventory", "Inventory"),
             ("Wishes Menu", "Slots"),
-            ("Cards Menu", "Deck Slots"),
             ("Achievements Menu", "Slots"),
-            ("Settings Menu", "Settings Panel 3"),
         ];
         let mut stack: Vec<_> = parts.iter().map(|(tr, x)| (tr.clone(), *x, String::new())).collect();
         let mut best = None;
@@ -1522,7 +1546,7 @@ impl DesktopLayout {
             let named = training || BLOCKS.contains(&(parent.as_str(), name.as_str()));
             // The bag holder has a placeholder rectangle. Its slot grid defines the actual viewport.
             let original = at;
-            let at = if named && !training && name != "Settings Panel 3" {
+            let at = if named && !training {
                 self.bounds_of_children(&node, at, None).unwrap_or(at)
             } else { at };
             let (top, bottom) = vertical_bounds(at);
@@ -1572,6 +1596,7 @@ impl DesktopLayout {
     /// Texts count for their real lines, not for the rectangle the scene authored (a 95-row box for three lines).
     /// A scroll view carries the rows its content really takes (`real`).
     fn rows_of(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>, solid: &mut Vec<(f32, f32)>, lists: &mut Vec<ListSpan>) {
+        if self.rigid.contains(&id(tr).unwrap_or(0)) { return; }
         let go = go_of(tr);
         let Some(comps) = with_go(&go, |g| (g.active && !g.port_hidden).then(|| g.comps.clone())).flatten() else { return };
         let h = x.h * x.scale[1].abs();
@@ -1764,6 +1789,10 @@ impl DesktopLayout {
         let key = id(tr).unwrap_or(0);
         let h = now.h * now.scale[1].abs();
         let top = 600.0 - (now.origin[1] + (1.0 - now.pivot[1]) * h);
+        if self.rigid.contains(&key) {
+            let dy = f(top) - top;
+            return self.map_rects(tr, now, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
+        }
         if let Some(&(pan, rows)) = inner.get(&key) {
             let (a, b) = (f(top), f(top + h));
             self.rects.insert(key, vertical(now, a, (b - a).max(0.0)));

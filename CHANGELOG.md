@@ -12,6 +12,7 @@
 - Console mode: a page opens at its top, its first row clear of the frame line, and a list stops scrolling where its content ends (Spend EXP, Stat Breakdowns).
 - Console mode: the page buttons it adds (Item List, Perks, Quirks, Wishes) take the game's theme instead of staying white.
 - Console mode: the last row of a full page no longer touches the frame line; its rows are pressed together by a few hundredths instead (NGU, Rebirth, Gold Diggers, Questing, Quirks, shop).
+- Console mode: Settings no longer scrolls, the Daily Spin table has even rows, and the whole card deck is shown with its texts complete.
 
 ## [0.12.24] - 2026-12-17
 
