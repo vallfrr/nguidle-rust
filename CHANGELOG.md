@@ -21,6 +21,7 @@
 - Console mode: the adventure log always shows its last four lines, whole, and the fighters' boxes keep their height between fights; the log stopped at any position and moved with each enemy.
 - Console mode: the texts that name the keyboard or the mouse (inventory shortcuts, custom buttons, item hints, tutorials) name the controller's buttons, and a challenge's description opens at its title.
 - Console mode: the shop's points and the gold diggers' last lines no longer touch the frame line under them.
+- The game opens faster, most of all on the Vita: the scene is read without copying its text, and newly prepared data leaves out over a third of it that the engine never reads. Data prepared before still works.
 
 ## [0.12.24] - 2026-12-17
 

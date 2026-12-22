@@ -1,11 +1,12 @@
 //! Minimal Unity engine: GameObject/Transform/UI components, scene loading, life cycle.
+mod json;
 mod scene;
 mod schedule;
 
 use crate::program::Ty;
 use crate::value::*;
 use crate::Vm;
-use serde_json::Value as J;
+use json::{Fields, J};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -618,7 +619,7 @@ pub fn from_json(vm: &mut Vm, j: &J, ty: &Ty, elem: Option<&Ty>) -> Value {
     match ty {
         Ty::Bool => Value::I32(jb(j) as i32),
         Ty::Char | Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 => Value::I32(j.as_i64().unwrap_or_else(|| j.as_f64().unwrap_or(0.0) as i64) as i32),
-        Ty::I64 | Ty::U64 | Ty::IntPtr | Ty::UIntPtr => Value::I64(j.as_i64().or_else(|| j.as_u64().map(|x| x as i64)).unwrap_or(0)),
+        Ty::I64 | Ty::U64 | Ty::IntPtr | Ty::UIntPtr => Value::I64(j.as_i64().unwrap_or(0)),
         Ty::F32 => Value::F32(jf(j)),
         Ty::F64 => Value::F64(j.as_f64().unwrap_or(0.0)),
         Ty::String => match j.as_str() {
@@ -666,7 +667,7 @@ pub fn from_json(vm: &mut Vm, j: &J, ty: &Ty, elem: Option<&Ty>) -> Value {
         }
         Ty::Ext(name, _) => from_json_ext(vm, j, name, elem),
         Ty::Object | Ty::Generic | Ty::Pointer => match j {
-            J::String(s) => vm.eng.keys.get(s).cloned().unwrap_or_else(|| Value::str(s)),
+            J::String(s) => vm.eng.keys.get(s.as_ref()).cloned().unwrap_or_else(|| Value::str(s)),
             _ => Value::Null,
         },
     }
@@ -701,16 +702,16 @@ fn from_json_ext(vm: &mut Vm, j: &J, name: &str, elem: Option<&Ty>) -> Value {
         },
         "UnityEngine.Events.UnityEvent" | "UnityEngine.UI.Button/ButtonClickedEvent" => parse_event(vm, j),
         _ => match j {
-            J::String(k) => vm.eng.keys.get(k).cloned().unwrap_or(Value::Null),
+            J::String(k) => vm.eng.keys.get(k.as_ref()).cloned().unwrap_or(Value::Null),
             _ => Value::Null,
         },
     }
 }
 
-pub fn compute_fields(vm: &mut Vm, ty: u32, d: &serde_json::Map<String, J>) -> Vec<(usize, Value)> {
+pub fn compute_fields(vm: &mut Vm, ty: u32, d: &Fields) -> Vec<(usize, Value)> {
     let mut out = vec![];
     for (name, val) in d {
-        if matches!(name.as_str(), "m_GameObject" | "m_Enabled" | "m_Name" | "m_EditorHideFlags" | "m_EditorClassIdentifier" | "m_Script") {
+        if matches!(name.as_ref(), "m_GameObject" | "m_Enabled" | "m_Name" | "m_EditorHideFlags" | "m_EditorClassIdentifier" | "m_Script") {
             continue;
         }
         let t = &vm.types[ty as usize];
@@ -726,7 +727,7 @@ pub fn compute_fields(vm: &mut Vm, ty: u32, d: &serde_json::Map<String, J>) -> V
     out
 }
 
-pub fn set_fields(vm: &mut Vm, obj: &Value, ty: u32, d: &serde_json::Map<String, J>) {
+pub fn set_fields(vm: &mut Vm, obj: &Value, ty: u32, d: &Fields) {
     let vals = compute_fields(vm, ty, d);
     if let Value::Obj(o) = obj {
         let mut f = o.f.borrow_mut();
