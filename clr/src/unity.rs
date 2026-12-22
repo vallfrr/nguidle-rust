@@ -297,7 +297,8 @@ pub struct Engine {
     pub menu_idx: usize,
     /// objects created by binary deserialization (no constructor): shell address
     pub deser: std::collections::HashSet<usize>,
-    pub mcache: HashMap<(u32, &'static str), Option<u32>>,
+    /// by type and address of the (static) message name
+    pub mcache: crate::vm::FxMap<(u32, usize), Option<u32>>,
     pub destroyed: std::collections::HashSet<usize>,
     pub wants_text: bool,
     /// User MonoBehaviour components, in scene file order.
@@ -751,11 +752,11 @@ impl Vm {
         if ty >= self.n_user {
             return Ok(());
         }
-        let m = match self.eng.mcache.get(&(ty, name)) {
+        let m = match self.eng.mcache.get(&(ty, name.as_ptr() as usize)) {
             Some(m) => *m,
             None => {
                 let m = self.find_method(ty, name, 1);
-                self.eng.mcache.insert((ty, name), m);
+                self.eng.mcache.insert((ty, name.as_ptr() as usize), m);
                 m
             }
         };
