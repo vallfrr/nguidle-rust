@@ -462,6 +462,23 @@ fn controller(vm: &mut Vm, r: &mut Report) {
         break;
     }
     r.check("right stick scrolls", pans_after > pans_before, format!("pans {pans_before} -> {pans_after}"));
+    // a page opens at its top (the game authored this one part-way down), and scrolling stops where a list's texts end
+    let list = |vm: &Vm| vm.eng.desktop_layout.regions.iter().find(|region| !region.native.is_null())
+        .map(|region| (crate::desktop_layout::native_offset(vm, &region.native), region.native_range));
+    let mut ends = vec![];
+    for menu in [38, 43] {
+        steps(vm, &[&format!("menu,{menu}")]);
+        frames(vm, 4);
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        let top = list(vm);
+        pad(vm, Pad::Scroll(0.0, 5000.0));
+        crate::desktop_layout::rebuild(vm);
+        ends.push((top, list(vm)));
+    }
+    r.check("lists open at their top and stop at their end",
+        ends.iter().all(|(top, end)| top.is_some_and(|t| t.0 < 0.5) && end.is_some_and(|e| e.0 <= e.1 + 0.5)), format!("{ends:?}"));
     // every control of every menu can be reached with the d-pad from the first one
     let (mut total, mut lost) = (0, vec![]);
     for menu in 0..58 {

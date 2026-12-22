@@ -9,6 +9,7 @@
 - Performance: the game's code runs about 22 % fewer processor instructions per step (field loads, arithmetic, native calls and method lookups no longer copy or release values that need neither). Saves stay identical to the byte.
 - Console mode: every tab of 4G's Sellout Shop has the page buttons either side of the title and the same title height (only the first tab had them).
 - Fix: the shop's sale stamp stays on the item it is for in the wide and console layouts, and shakes without laying the page out again.
+- Console mode: a page opens at its top, its first row clear of the frame line, and a list stops scrolling where its content ends (Spend EXP, Stat Breakdowns).
 
 ## [0.12.24] - 2026-12-17
 

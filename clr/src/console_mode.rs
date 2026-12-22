@@ -23,6 +23,7 @@ pub const SCALES: [i32; 3] = [100, 110, 120];
 const TAG: &str = "PortConsoleMode";
 /// Menu numbers (`MenuSwapper.swapMenu`) of Settings and of Info 'n Stuff.
 const SETTINGS_MENU: i32 = 11;
+const ADVENTURE_MENU: i32 = 3;
 const INFO_MENU: i32 = 26;
 /// Narrowest logical width the PC layout handles without squeezing the page sideways (player column + page).
 const MIN_WIDTH: f32 = 834.0;
@@ -382,6 +383,8 @@ pub enum Phase {
 #[derive(Default)]
 pub struct Console {
     pub hold: bool,
+    /// the menu whose page was last put back to its top
+    opened: i32,
     /// the home screen got its first selection (Load Autosave when there is one, else Create New Game)
     home_selected: bool,
     /// triangle toggle: the selected control's information (tooltip) is shown
@@ -514,7 +517,9 @@ fn scroll_region(vm: &mut Vm, r: &ScrollRegion, delta: f32) -> bool {
         crate::desktop_layout::native_offset(vm, &r.native) - before
     };
     if !r.native.is_null() && left > 0.0 {
-        let done = native(vm, left);
+        // only as far as the list holds something: the game leaves blank rows below some of its texts
+        let room = (r.native_range - crate::desktop_layout::native_offset(vm, &r.native)).max(0.0);
+        let done = native(vm, left.min(room));
         moved |= done.abs() > 0.01;
         left -= done;
     }
@@ -607,6 +612,12 @@ impl Console {
 
     /// Shows the player column or, while L is held, the menu list in its place; hides the other one.
     pub fn apply(&mut self, vm: &mut Vm) {
+        let menu = current_menu(vm);
+        if menu != self.opened {
+            self.opened = menu;
+            new_page(vm);
+            lists_to_top(vm, menu);
+        }
         self.tutorial_prompts(vm);
         self.enter_menu(vm);
         self.home_selection(vm);
@@ -1002,6 +1013,23 @@ impl Console {
             }
         }
         true
+    }
+}
+
+/// A page opens at its top: some of the game's lists are authored part-way down, or stay where they were left. The
+/// adventure's log keeps its place.
+fn lists_to_top(vm: &mut Vm, menu: i32) {
+    if menu == ADVENTURE_MENU { return; }
+    let left = vm.eng.desktop_layout.content_left().min(crate::save_slots::CONTENT_LEFT);
+    for view in vm.eng.scrollrects.clone() {
+        let at = crate::ui::xf(vm, &transform_of(&view));
+        let shown = (left - 10.0..960.0).contains(&at.origin[0]) && (0.0..=600.0).contains(&at.origin[1]);
+        if shown && active_in_hierarchy(&go_of(&view)) && crate::desktop_layout::native_offset(vm, &view) > 0.5 {
+            // outside console mode's own regions `scroll_by` works on any list
+            let console = std::mem::take(&mut vm.eng.desktop_layout.console);
+            vm.scroll_by(&view, 0.0, -1e6);
+            vm.eng.desktop_layout.console = console;
+        }
     }
 }
 

@@ -141,7 +141,12 @@ struct ListSpan {
     real: f32,
     /// the same without the view's height as a ceiling (a content longer than the view)
     full: f32,
+    /// rows its content needs to move down to start clear of the frame line that clips it once it scrolls
+    head: f32,
 }
+
+/// The game's panel frame line is this thick.
+const FRAME_LINE: f32 = 8.0;
 
 pub const COLUMN: usize = 2;
 pub const LIST: usize = 3;
@@ -1393,13 +1398,19 @@ impl DesktopLayout {
         }
         let f = move |y: f32| piecewise(y, &map);
         // scroll views: shortened, their contents slide under them
-        let mut inner = FxMap::default();
+        let (mut inner, mut added) = (FxMap::default(), FxMap::default());
         let rows = block.as_ref().and_then(|block| block.rows);
         for list in &lists {
             let k = id(&list.tr).unwrap_or(0);
             let shown = f(list.bottom) - f(list.top);
             let extra = (list.real.min(list.bottom - list.top) - shown).max(0.0);
-            inner.insert(k, (self.pan(k, extra), rows));
+            let beyond = (list.full - (list.bottom - list.top)).max(0.0);
+            let range = chosen.get(&k).map_or(0.0, |comp| native_scroll(vm, comp).0.min(beyond));
+            // the rows the game's own scroll stops short of (a bottom line and its margin) are scrolled here
+            let foot = if range > 0.01 { (beyond - range).min(FRAME_LINE + 4.0) } else { 0.0 };
+            let head = if extra + range > 0.01 { list.head } else { 0.0 };
+            added.insert(k, head + foot);
+            inner.insert(k, (self.pan(k, extra + head + foot) - head, rows));
         }
         let edges = if pressed { 0.0 } else { 60.0 };
         let followed: Vec<(Value, Xf)> = self.follow.iter().filter_map(|name| self.named_in(parts, name)).collect();
@@ -1425,7 +1436,7 @@ impl DesktopLayout {
                 }
             }
         }
-        for ListSpan { tr: vp, top: a, bottom: b, real, full } in lists {
+        for ListSpan { tr: vp, top: a, bottom: b, real, full, .. } in lists {
             let k = id(&vp).unwrap_or(0);
             let (t, e) = (f(a), f(b));
             let extra = (real.min(b - a) - (e - t)).max(0.0);
@@ -1436,6 +1447,8 @@ impl DesktopLayout {
             // what the game's content makes scrollable beyond what it really holds (blank rows) is not scrolled
             let range = range.min((full - (b - a)).max(0.0));
             if extra + range > 0.01 {
+                let added = added.get(&k).copied().unwrap_or(0.0);
+                let extra = extra + added;
                 let has_frame = framed(&go_of(&vp));
                 let header = block.as_ref().map_or(0.0, |block| block.header);
                 let start = t + header;
@@ -1448,7 +1461,7 @@ impl DesktopLayout {
                     (bar, [x0, start, bar[0] - 2.0, e - inset])
                 } else {
                     // the scrolled part ends at the frame's inner edge; its bar sits in the frame line, at the far right
-                    let inset = if has_frame { 8.0 } else { 0.0 };
+                    let inset = if has_frame { FRAME_LINE } else { 0.0 };
                     let bar_right = (x1 - 2.0).min(self.width() - 3.0);
                     let bar = [bar_right - 8.0, (start + 4.0).max(t + 14.0), bar_right, e - 14.0];
                     // only the top and bottom take the frame's inset: the game's own texts start at the viewport's left edge
@@ -1458,7 +1471,7 @@ impl DesktopLayout {
                 let bar = if with_go(&go_of(&vp), |g| self.quiet.contains(&g.name.as_str())).unwrap_or(false) { [-100.0, 0.0, -90.0, 10.0] } else { bar };
                 self.reserve_scrollbar_gutter(&vp, x, rows, clip[0], clip[2]);
                 self.clips.insert(k, ScrollClip { bounds: clip, rows });
-                self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range - header - inset);
+                self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range + added - header - inset);
             }
         }
     }
@@ -1566,12 +1579,13 @@ impl DesktopLayout {
             return;
         }
         if views.contains_key(&id(tr).unwrap_or(0)) && h > LIST_MIN {
-            let full = self.content_rows(vm, tr, x, views).unwrap_or(h);
+            let (first, full) = self.content_rows(vm, tr, x, views).unwrap_or((0.0, h));
+            let head = if framed(&go) && !self.console_modal { (FRAME_LINE + 2.0 - first).clamp(0.0, FRAME_LINE + 2.0) } else { 0.0 };
             let real = full.min(h);
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
                 eprintln!("[fit] list {} {:.0}-{:.0} real {real:.0}", with_go(&go, |g| g.name.clone()).unwrap_or_default(), top, top + h);
             }
-            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full });
+            lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full, head });
             return;
         }
         let mut content = false;
@@ -1646,9 +1660,9 @@ impl DesktopLayout {
         }
     }
 
-    /// How many rows (from the top of `tr`) the content of a scroll view really takes: the lowest bottom of what it holds,
+    /// The rows (from the top of `tr`) the content of a scroll view really takes: the first top and the lowest bottom of what it holds,
     /// the scroll view's own contents seen at their scroll position zero.
-    fn content_rows(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>) -> Option<f32> {
+    fn content_rows(&self, vm: &Vm, tr: &Value, x: Xf, views: &FxMap<usize, Value>) -> Option<(f32, f32)> {
         let mut solid = vec![];
         let mut lists = vec![];
         let none = FxMap::default();
@@ -1673,7 +1687,9 @@ impl DesktopLayout {
         let bottom = solid.iter().map(|s| s.1).chain(lists.iter().map(|l| l.bottom)).fold(f32::MIN, f32::max);
         // a framed box also needs its bottom line (8 rows) and a margin
         let margin = if framed(&go_of(tr)) { 12.0 } else { 2.0 };
-        (bottom > f32::MIN).then(|| (bottom + shift - top + margin).max(0.0))
+        // (a tall one is a backdrop, not a row)
+        let first = solid.iter().filter(|s| s.1 - s.0 < 60.0).map(|s| s.0 + PAD).chain(lists.iter().map(|l| l.top)).fold(f32::MAX, f32::min);
+        (bottom > f32::MIN).then(|| (first + shift - top, (bottom + shift - top + margin).max(0.0)))
     }
 
     /// The bolts on the frame's top and bottom edges at the player column's side follow the frame edge (L held: the column
@@ -2126,7 +2142,7 @@ mod tests {
     fn tighten_inner_gaps_before_shortening_lists() {
         let bounds = [0.0, 240.0];
         let solid = [(18.0, 30.0), (44.0, 60.0), (210.0, 222.0)];
-        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0, full: 150.0 }];
+        let lists = [ListSpan { tr: Value::Null, top: 60.0, bottom: 210.0, real: 150.0, full: 150.0, head: 0.0 }];
         let runs = row_runs(bounds, &solid, &lists);
         let mut sizes: Vec<_> = runs.iter().map(|(_, start, end)| end - start).collect();
         let mut overflow = 20.0;
