@@ -236,8 +236,10 @@ pub(crate) fn save_prefs(vm: &mut Vm) {
         );
     }
     if !vm.eng.save_dir.is_empty() {
-        let _ = std::fs::create_dir_all(&vm.eng.save_dir);
-        let _ = std::fs::write(format!("{}/prefs.json", vm.eng.save_dir), serde_json::Value::Object(m).to_string());
+        let path = std::path::Path::new(&vm.eng.save_dir).join("prefs.json");
+        if let Err(error) = crate::save_slots::atomic_write(&path, serde_json::Value::Object(m).to_string().as_bytes()) {
+            crate::elog!("Could not write the settings: {error}");
+        }
     }
 }
 

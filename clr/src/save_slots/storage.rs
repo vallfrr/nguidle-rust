@@ -129,8 +129,25 @@ pub(crate) fn write_managed_file(vm: &mut Vm, filename: String, data: String) {
         return;
     };
     let path = Path::new(&filename);
-    if fs::write(path, data.as_bytes()).is_ok() {
-        autosave_written(vm, path, data.as_bytes());
+    match atomic_write(path, data.as_bytes()) {
+        Ok(()) => autosave_written(vm, path, data.as_bytes()),
+        Err(error) => autosave_failed(&error),
+    }
+}
+
+/// The last autosave error, from the game's thread or the background writer, until the player is told.
+static AUTOSAVE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn autosave_failed(error: &std::io::Error) {
+    crate::elog!("Could not write the autosave: {error}");
+    *AUTOSAVE_ERROR.lock().unwrap() = Some(format!("Your game could not be saved! ({error})"));
+}
+
+/// Shows a failed autosave in the game's own message box and log. The original only wrote it to its debug log.
+pub(crate) fn report_failed_autosave(vm: &mut Vm) {
+    let Some(message) = AUTOSAVE_ERROR.lock().unwrap().take() else { return };
+    if let Some(tooltip) = game_component(vm, "HoverTooltip") {
+        let _ = game_call(vm, &tooltip, "showOverrideTooltip", vec![Value::str(&message), Value::F32(5.0)]);
     }
 }
 
@@ -195,4 +212,22 @@ pub(super) fn load_entries(dir: &Path) -> Vec<Entry> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_keeps_the_previous_save() {
+        let dir = std::env::temp_dir().join(format!("ngu-atomic-{}", std::process::id()));
+        let save = dir.join("NGUSaveSteam.txt");
+        atomic_write(&save, b"first").unwrap();
+        atomic_write(&save, b"second").unwrap();
+        assert_eq!(fs::read(&save).unwrap(), b"second");
+        assert!(atomic_write(&save.join("inside-a-file.txt"), b"third").is_err());
+        assert_eq!(fs::read(&save).unwrap(), b"second");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
