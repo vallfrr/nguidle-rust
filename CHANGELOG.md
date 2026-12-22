@@ -10,6 +10,7 @@
 - Console mode: every tab of 4G's Sellout Shop has the page buttons either side of the title and the same title height (only the first tab had them).
 - Fix: the shop's sale stamp stays on the item it is for in the wide and console layouts, and shakes without laying the page out again.
 - Console mode: a page opens at its top, its first row clear of the frame line, and a list stops scrolling where its content ends (Spend EXP, Stat Breakdowns).
+- Console mode: the page buttons it adds (Item List, Perks, Quirks, Wishes) take the game's theme instead of staying white.
 
 ## [0.12.24] - 2026-12-17
 

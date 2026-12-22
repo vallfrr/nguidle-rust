@@ -617,6 +617,7 @@ impl Console {
             self.opened = menu;
             new_page(vm);
             lists_to_top(vm, menu);
+            self.repage.restyle();
         }
         self.tutorial_prompts(vm);
         self.enter_menu(vm);
