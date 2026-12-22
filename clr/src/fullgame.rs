@@ -450,6 +450,7 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     for menu in [11, 0, 4, 5, 13, 20, 24, 30, 32, 41, 49, 53, 12, 21, 39] {
         steps(vm, &[&format!("menu,{menu}")]);
         frames(vm, 4);
+        crate::console_mode::sync(vm);
         crate::console_mode::fit_screen(vm, 960.0, 544.0);
         crate::desktop_layout::rebuild(vm);
         crate::focus::clear(vm);
