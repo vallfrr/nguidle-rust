@@ -1,6 +1,6 @@
 //! Render-time motion. The authoritative UI and game state still update on their normal clocks.
 
-use crate::ui::{set_world_pos, view_xf, world_pos};
+use crate::ui::{view_xf, world_pos};
 use crate::unity::*;
 use crate::value::Value;
 use crate::Vm;
@@ -23,8 +23,12 @@ struct Follower {
     offset: Option<[f32; 2]>,
 }
 
+/// A sale stamp shakes by one unit around its item; a longer way is a move.
+pub(crate) const SHAKE: f32 = 5.0;
+
 struct MovingPanel {
     transform: Value,
+    item: Value,
     tween: Option<Tween<2>>,
 }
 
@@ -118,7 +122,7 @@ impl Vm {
                 if !transform.is_null() {
                     let text = first_text(&field("salesPanel"));
                     if !text.is_null() { motion.fades.push(Fade { text, tween: None }); }
-                    motion.moving.push(MovingPanel { transform, tween: None });
+                    motion.moving.push(MovingPanel { transform, item: transform_of(&field("itemPanel")), tween: None });
                 }
             }
         }
@@ -199,7 +203,7 @@ pub(crate) fn world_position_changed(vm: &mut Vm, transform: &Value, before: [f3
     if let Some(panel) = vm.eng.motion.moving.iter_mut().find(|entry| same(&entry.transform, transform)) {
         let (old, new) = ([before[0], before[1]], [after[0], after[1]]);
         panel.tween = vm.eng.motion.clock.and_then(|(time, period)| {
-            old.iter().zip(new).all(|(&a, b)| (a - b).abs() <= 5.0).then(|| Tween {
+            old.iter().zip(new).all(|(&a, b)| (a - b).abs() <= SHAKE).then(|| Tween {
                 start: time,
                 duration: period.clamp(0.005, 0.1),
                 from: panel.tween.as_ref().map_or(old, |tween| tween.at(time)),
@@ -221,8 +225,7 @@ impl Restore {
             crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, &tr, axis, (min, max));
         }
         for (tr, position) in self.positions {
-            set_world_pos(vm, &tr, position);
-            mark_dirty(&tr);
+            crate::desktop_layout::shake(vm, &tr, position);
         }
         for (comp, color) in self.colors {
             with_comp(&comp, |c| if let CK::Text(text) = &mut c.k { text.color = color; });
@@ -261,8 +264,7 @@ pub(crate) fn present(vm: &mut Vm, time: f64) -> Restore {
     }).collect();
     for (tr, [x, y]) in panels {
         let old = world_pos(vm, &tr);
-        set_world_pos(vm, &tr, [x, y, old[2]]);
-        mark_dirty(&tr);
+        crate::desktop_layout::shake(vm, &tr, [x, y, old[2]]);
         undo.positions.push((tr, old));
     }
     for fade in &vm.eng.motion.fades {
@@ -277,6 +279,16 @@ pub(crate) fn present(vm: &mut Vm, time: f64) -> Restore {
         }
     }
     undo
+}
+
+pub(crate) fn is_moving(vm: &Vm, transform: &Value) -> bool {
+    vm.eng.motion.moving.iter().any(|entry| same(&entry.transform, transform))
+}
+
+/// The shop's sale stamps that are shown, each with the item it is for.
+pub(crate) fn stamps(vm: &Vm) -> Vec<(Value, Value)> {
+    vm.eng.motion.moving.iter().filter(|panel| active_in_hierarchy(&go_of(&panel.transform)))
+        .map(|panel| (panel.transform.clone(), panel.item.clone())).collect()
 }
 
 pub(crate) fn is_follower(vm: &Vm, transform: &Value) -> bool {

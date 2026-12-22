@@ -147,8 +147,12 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             let np = [sf(&p, 0), sf(&p, 1), sf(&p, 2)];
             if (cur[0] - np[0]).abs() > 1e-3 || (cur[1] - np[1]).abs() > 1e-3 || with_tr(&t, |x| !x.is_rect && (x.pos[2] - np[2]).abs() > 1e-4).unwrap_or(false) {
                 crate::motion::world_position_changed(vm, &t, cur, np);
-                crate::ui::set_world_pos(vm, &t, np);
-                mark_dirty(&t);
+                if crate::motion::is_moving(vm, &t) {
+                    crate::desktop_layout::shake(vm, &t, np);
+                } else {
+                    crate::ui::set_world_pos(vm, &t, np);
+                    mark_dirty(&t);
+                }
                 invalidate_input();
             }
             Ok(Value::Null)

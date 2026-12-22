@@ -462,6 +462,7 @@ impl DesktopLayout {
         if self.console && self.console_view_h > 0.0 {
             self.console_vertical(vm, canvas, features_v, player_v);
         }
+        self.place_stamps(vm);
     }
 
     /// Console mode, after the horizontal layout: fits each column and the page into the rows shown on screen.
@@ -724,6 +725,24 @@ impl DesktopLayout {
         })
     }
 
+    /// Where the layout puts a node.
+    fn laid(&self, vm: &Vm, tr: &Value) -> Xf {
+        let parent = with_tr(tr, |t| t.parent.clone()).unwrap_or_default();
+        self.rect(tr).or_else(|| if parent.is_null() { None } else { child_rect(&self.laid(vm, &parent), tr) }).unwrap_or_else(|| xf(vm, tr))
+    }
+
+    /// The shop's sale stamp, an overlay outside the page, stays on the item it is for, where the game puts it.
+    fn place_stamps(&mut self, vm: &Vm) {
+        for (stamp, item) in crate::motion::stamps(vm) {
+            let (at, of) = (xf(vm, &stamp), xf(vm, &item));
+            let shake = [at.origin[0] - of.origin[0], at.origin[1] - of.origin[1]];
+            if shake.iter().all(|d| d.abs() <= crate::motion::SHAKE) {
+                let (now, laid) = (self.laid(vm, &stamp), self.laid(vm, &item));
+                self.slide(&stamp, now, [laid.origin[0] + shake[0] - now.origin[0], laid.origin[1] + shake[1] - now.origin[1]]);
+            }
+        }
+    }
+
     /// Drops the rectangles laid out for a subtree: it is placed again from its scene rectangles.
     fn forget(&mut self, tr: &Value) {
         if let Some(key) = id(tr) {
@@ -940,7 +959,7 @@ impl DesktopLayout {
         // does not repeat "BOUGHT!"
         if let (Some((buttons, bx)), Some((_, px))) = (self.named_in(page, "Buttons"), self.named_in(page, "Title Panel")) {
             let mut all: Vec<(Value, Xf)> = children(&buttons).into_iter().filter_map(|n| self.now(&n, &bx).map(|x| (n, x))).collect();
-            if all.len() == 8 && self.named(&buttons, bx, "Boosts 1").is_some() {
+            if all.len() == 8 && self.named(&buttons, bx, "Special 2").is_some() {
                 all.sort_by(|a, b| left(a.1).total_cmp(&left(b.1)));
                 let (west, east) = all.split_at(4);
                 let top = vertical_bounds(px).0 + 14.0;
@@ -953,6 +972,20 @@ impl DesktopLayout {
                     let dy = top - first_row;
                     self.map_rects(n, *x, &|r| { let (t, b) = vertical_bounds(r); vertical(horizontal(r, r.origin[0] * 0.0 + to + (left(r) - left(*x)), width(r)), t + dy, b - t) });
                 }
+            }
+            // the rows the buttons leave go away, so the title is as tall on every tab
+            if let (Some((title, _)), Some((_, ap))) = (self.named_in(page, "Title Panel"), self.named_in(page, "AP Display")) {
+                let menu = with_tr(&title, |t| t.parent.clone()).unwrap_or_default();
+                let menu_rect = self.laid(vm, &menu);
+                let (top, bottom) = vertical_bounds(px);
+                let lift = bottom - vertical_bounds(ap).1 - 14.0;
+                let below: Vec<_> = children(&title).into_iter().filter_map(|n| self.now(&n, &px).map(|x| (n, x)))
+                    .chain(children(&menu).into_iter().filter_map(|n| self.now(&n, &menu_rect).map(|x| (n, x))))
+                    .filter(|(_, x)| { let (t, b) = vertical_bounds(*x); visible(*x) && (t + b) / 2.0 > bottom - 10.0 }).collect();
+                for (n, x) in below {
+                    self.slide(&n, x, [0.0, lift]);
+                }
+                self.resize_own(&title, px, vertical(px, top, bottom - top - lift));
             }
             let mut names = vec![];
             for (root, rx) in page {
@@ -1778,6 +1811,10 @@ impl DesktopLayout {
         }
     }
 
+    fn slide(&mut self, tr: &Value, now: Xf, by: [f32; 2]) {
+        self.map_rects(tr, now, &|mut r| { r.origin = [r.origin[0] + by[0], r.origin[1] + by[1]]; r });
+    }
+
     fn place(&mut self, tr: &Value, source: Xf, target: Xf, area: Area) {
         let Some((area, training_viewport)) = with_go(&go_of(tr), |g| (g.active && !g.port_hidden).then(|| (match g.name.as_str() {
             "Attack Panel" | "Defense Panel" | "Augments Menu" | "Blood Magic Menu" |
@@ -1893,6 +1930,20 @@ pub(crate) fn set_anchors(desktop: &mut DesktopLayout, tr: &Value, axis: usize, 
             desktop.rects.insert(key, after);
         }
         _ => crate::unity::bump_scene(tr),
+    }
+}
+
+/// Moves a panel that shakes in place: its rectangles follow alone, without a new layout.
+pub(crate) fn shake(vm: &mut Vm, tr: &Value, to: [f32; 3]) {
+    let before = xf(vm, tr).origin;
+    crate::ui::set_world_pos(vm, tr, to);
+    let by = [to[0] - before[0], to[1] - before[1]];
+    match vm.eng.desktop_layout.rect(tr) {
+        Some(now) if by.iter().all(|d| d.abs() <= crate::motion::SHAKE) => {
+            vm.eng.desktop_layout.slide(tr, now, by);
+            crate::unity::mark_visual(tr);
+        }
+        _ => crate::unity::mark_dirty(tr),
     }
 }
 
