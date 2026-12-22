@@ -16,6 +16,8 @@
 - Console mode: the panels beside the player column keep their frame and background (Basic Training, Settings, Hacks, Spend EXP), the last cells of a list show their bottom line, and the first Settings column has no gap.
 - Console mode: Cooking's ingredients are centred, and the dish box stays clear of the frame line.
 - Console mode: the seven tabs of Spend EXP are on one row (the third resource's tab overlapped the others), which shows more of each page.
+- Console mode: the adventure log always shows its last four lines, whole, and the fighters' boxes keep their height between fights; the log stopped at any position and moved with each enemy.
+- Console mode: the texts that name the keyboard or the mouse (inventory shortcuts, custom buttons, item hints, tutorials) name the controller's buttons, and a challenge's description opens at its title.
 
 ## [0.12.24] - 2026-12-17
 

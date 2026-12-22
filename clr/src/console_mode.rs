@@ -300,12 +300,46 @@ fn console_words(text: &str) -> Option<String> {
          "You can use the cross and circle buttons to go on and back through this little tutorial."),
         ("(Use the arrow keys to navigate through this tutorial!!)", "(Press the cross button to go on, the circle button to go back.)"),
         ("(Use the arrow keys to navigate through this tutorial!)", "(Press the cross button to go on, the circle button to go back.)"),
+        // inventory (`shortcut`): A, D, ctrl, shift and Q / W / E with a click, and the right click
+        ("<b>Keyboard Shortcuts:", "<b>Shortcuts:"),
+        ("CTRL+Click item:", "R + cross:"),
+        ("SHIFT+Click item:", "R + square:"),
+        ("A+Click item:", "R + circle:"),
+        ("D+Click item:", "R + triangle:"),
+        ("Right Click Item:", "Square:"),
+        ("Right Click or A+Click Cube:", "Square or R + circle on the Cube:"),
+        ("hover over an item in your inventory and press A or D to", "select an item in your inventory and press R + circle or R + triangle to"),
+        ("Using Q/W/E + left click", "Using R + up / down / L"),
+        ("with Q / W / E + left click", "with R + up / down / L"),
+        ("if you CTRL + click it", "if you press R + cross on it"),
+        ("(CTRL + CLICK IT)", "(R + CROSS ON IT)"),
+        ("Ctrl-clicking this", "Pressing R + cross on this"),
+        ("DO NOT CTRL+CLICK the key", "DO NOT PRESS R + CROSS on the key"),
+        ("Might as well CTRL+click it", "Might as well press R + cross on it"),
+        // the custom amount buttons
+        ("while holding SHIFT+click sets", "while R + cross sets"),
+        ("hit SHIFT+CLICK on", "press R + cross on"),
+        ("and shift+click ", "and press R + cross on "),
+        // take a resource back from every feature
+        ("Tap R to reclaim", "Press R + triangle to reclaim"),
+        ("Tap T to reclaim", "Press R + square to reclaim"),
+        ("Press F to reclaim", "Press R + circle to reclaim"),
     ];
     let mut out = text.to_string();
     for (from, to) in KEYS {
-        out = out.replace(from, to);
+        if out.contains(from) {
+            out = out.replace(from, to);
+        }
     }
     (out != text).then_some(out)
+}
+
+fn say_buttons(text: &Value) {
+    let now = with_comp(text, |c| match &c.k { CK::Text(t) => Some(t.text.clone()), _ => None }).flatten().unwrap_or_default();
+    if let Some(better) = console_words(&now) {
+        label(text, better);
+        mark_dirty(&go_of_comp(text));
+    }
 }
 
 fn go_of_comp(comp: &Value) -> Value {
@@ -509,7 +543,7 @@ fn relayout(vm: &mut Vm) {
 /// Scrolls a region by `delta` rows (> 0 = further down). A game scroll view scrolls by itself first (or last when going
 /// back up), the console squeeze covers the rest. Returns whether anything moved.
 fn scroll_region(vm: &mut Vm, r: &ScrollRegion, delta: f32) -> bool {
-    let mut left = delta;
+    let mut left = if r.from_end { -delta } else { delta };
     let mut moved = false;
     let native = |vm: &mut Vm, d: f32| {
         let before = crate::desktop_layout::native_offset(vm, &r.native);
@@ -582,11 +616,12 @@ impl Console {
                 self.tutorial_sprites.push((at, old));
             }
         }
-        let Some(text) = crate::vm::field_ref(vm, "HoverTooltip", "tooltipText").and_then(|at| crate::vm::read_field(&tooltip, at)) else { return };
-        let now = with_comp(&text, |c| match &c.k { CK::Text(t) => Some(t.text.clone()), _ => None }).flatten().unwrap_or_default();
-        if let Some(better) = console_words(&now) {
-            label(&text, better);
-            mark_dirty(&go_of_comp(&text));
+        let challenge = (current_menu(vm) == 12).then(|| vm.eng.user_comps.iter()
+            .find(|v| matches!(v, Value::Obj(o) if vm.types[o.ty as usize].name == "LevelChallenge10KController")).cloned()).flatten();
+        for (owner, class, field) in [(Some(tooltip), "HoverTooltip", "tooltipText"), (challenge, "LevelChallenge10KController", "challengeInfoText")] {
+            if let Some(text) = owner.and_then(|o| crate::vm::field_ref(vm, class, field).and_then(|at| crate::vm::read_field(&o, at))) {
+                say_buttons(&text);
+            }
         }
     }
 
@@ -1093,4 +1128,16 @@ pub(crate) fn click(vm: &mut Vm, go: &Value) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn texts_name_the_buttons() {
+        let say = |t: &str| super::console_words(t).unwrap_or_default();
+        assert_eq!(say("A+Click item: x\nD+Click item: y\nCTRL+Click item: z\nSHIFT+Click item: t"),
+            "R + circle: x\nR + triangle: y\nR + cross: z\nR + square: t");
+        assert_eq!(say("SHORTCUT: Tap R to reclaim Energy"), "SHORTCUT: Press R + triangle to reclaim Energy");
+        assert_eq!(super::console_words("Gained 5 gold"), None);
+    }
 }
