@@ -1352,8 +1352,10 @@ impl DesktopLayout {
         }
         trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], EDGE_GAP);
         if need > 0.01 && need <= 2.0 * EDGE_GAP {
-            // a few pixels short: the margins at the frame edges give them up before anything scrolls
-            trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], 2.0);
+            // a few pixels short: the margins at the frame edges give some up, and the rows are pressed together by what is
+            // still missing (a few hundredths), before anything scrolls or touches the frame line
+            trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], FRAME_LINE + 2.0);
+            press_rows(&runs, &mut size, &mut need);
         }
         if need > 0.01 && self.grid_pending && !self.grids.is_empty() {
             // cells are made smaller (together, as a whole row of squares) before anything scrolls: the game's lists keep
@@ -2108,6 +2110,17 @@ fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], floors: &[f32], bo
     }
 }
 
+/// Takes `need` rows from everything but the lists and the margins at the frame edges, in proportion.
+fn press_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], need: &mut f32) {
+    let last = runs.len().saturating_sub(1);
+    let gives = |i: usize| runs[i].0 != RowKind::List && !(runs[i].0 == RowKind::Gap && (i == 0 || i == last));
+    let total: f32 = (0..runs.len()).filter(|&i| gives(i)).map(|i| sizes[i]).sum();
+    if total <= *need { return; }
+    let k = (total - *need) / total;
+    (0..runs.len()).filter(|&i| gives(i)).for_each(|i| sizes[i] *= k);
+    *need = 0.0;
+}
+
 fn row_map(runs: &[(RowKind, f32, f32)], sizes: &[f32], start: f32, mut at: f32) -> Vec<(f32, f32)> {
     let mut map = vec![(start, at)];
     for (run, size) in runs.iter().zip(sizes) {
@@ -2136,6 +2149,14 @@ mod tests {
         };
         assert_eq!(block.grip(0.0), (40.0, 50.0));
         assert_eq!(block.grip(40.0), (60.0, 50.0));
+    }
+
+    #[test]
+    fn pressing_rows_spares_the_edges_and_the_lists() {
+        let runs = [(RowKind::Gap, 0.0, 10.0), (RowKind::Content, 10.0, 60.0), (RowKind::List, 60.0, 160.0), (RowKind::Content, 160.0, 210.0), (RowKind::Gap, 210.0, 220.0)];
+        let (mut sizes, mut need) = ([10.0, 50.0, 100.0, 50.0, 10.0], 10.0);
+        press_rows(&runs, &mut sizes, &mut need);
+        assert_eq!((sizes, need), ([10.0, 45.0, 100.0, 45.0, 10.0], 0.0));
     }
 
     #[test]
