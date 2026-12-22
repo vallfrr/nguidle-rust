@@ -71,33 +71,97 @@ pub fn get(vm: &mut Vm, path: &str) -> String {
     }
 }
 
-/// The new value takes the type of the old one (true/false accepted for booleans).
+/// The new value takes the type of the old one (true/false accepted for booleans). `[*]` in the path means every
+/// element of that list, and a value `@path` is read from the game (its `[*]` takes the same index).
 pub fn set(vm: &mut Vm, path: &str, val: &str) -> String {
-    let (Value::Obj(o), Some(s)) = (match resolve(vm, path) {
+    if let Some((list, _)) = path.split_once("[*]") {
+        let n = match list_of(vm, list) {
+            Ok(l) => list_len(&l),
+            Err(e) => return format!("ERROR {e}"),
+        };
+        let mut failed = String::new();
+        for k in 0..n {
+            let at = format!("[{k}]");
+            let r = set(vm, &path.replacen("[*]", &at, 1), &val.replacen("[*]", &at, 1));
+            if r.starts_with("ERROR") && failed.is_empty() {
+                failed = format!("ERROR at {k}: {r}");
+            }
+        }
+        return if failed.is_empty() { format!("{path} = {val} ({n} elements)") } else { failed };
+    }
+    let val = match val.strip_prefix('@') {
+        Some(from) => get(vm, from),
+        None => val.to_string(),
+    };
+    let old = match path.strip_suffix(']').and_then(|p| p.rsplit_once('[')) {
+        Some((list, k)) => match (list_of(vm, list), k.parse::<usize>()) {
+            (Ok(l), Ok(k)) => element(&l, k, None).map(|old| (l, k, old)).ok_or(format!("{path}: out of range")),
+            (Err(e), _) => Err(e),
+            (_, Err(_)) => Err(format!("{path}: bad index {k}")),
+        },
+        None => match resolve(vm, path) {
+            Ok((Value::Obj(o), Some(s))) => {
+                let old = o.f.borrow()[s].clone();
+                Ok((Value::Obj(o), s, old))
+            }
+            Ok(_) => Err("path without field".into()),
+            Err(e) => Err(e),
+        },
+    };
+    let (holder, slot, old) = match old {
         Ok(r) => r,
         Err(e) => return format!("ERROR {e}"),
-    }) else {
-        return "ERROR path without field".into();
     };
-    let old = o.f.borrow()[s].clone();
     let b = |v: &str| match v {
         "true" => Some(1),
         "false" => Some(0),
         _ => v.parse().ok(),
     };
     let new = match &old {
-        Value::I32(_) => b(val).map(Value::I32),
+        Value::I32(_) => b(&val).map(Value::I32),
         Value::I64(_) => val.parse().ok().map(Value::I64),
         Value::F32(_) => val.parse().ok().map(Value::F32),
         Value::F64(_) => val.parse().ok().map(Value::F64),
-        _ => Some(Value::str(val)),
+        _ => Some(Value::str(&val)),
     };
-    match new {
-        Some(n) => {
-            o.f.borrow_mut()[s] = n;
-            format!("{path} = {val}")
-        }
-        None => format!("ERROR value {val} incompatible with {}", show(vm, &old)),
+    let Some(new) = new else { return format!("ERROR value {val} incompatible with {}", show(vm, &old)) };
+    if path.ends_with(']') {
+        element(&holder, slot, Some(new));
+    } else if let Value::Obj(o) = &holder {
+        o.f.borrow_mut()[slot] = new;
+    }
+    format!("{path} = {val}")
+}
+
+/// The list or array at `path`.
+fn list_of(vm: &Vm, path: &str) -> Result<Value, String> {
+    let v = match resolve(vm, path)? {
+        (Value::Obj(o), Some(s)) => o.f.borrow()[s].clone(),
+        (v, _) => v,
+    };
+    let is_list = matches!(&v, Value::Obj(l) if matches!(&*l.x.borrow(), Ext::List(_) | Ext::Arr(_)));
+    if is_list { Ok(v) } else { Err(format!("{path} is not a list")) }
+}
+
+fn list_len(list: &Value) -> usize {
+    match list {
+        Value::Obj(l) => match &*l.x.borrow() {
+            Ext::List(items) | Ext::Arr(items) => items.len(),
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Reads element `k` and, when `new` is given, replaces it. None when out of range.
+fn element(list: &Value, k: usize, new: Option<Value>) -> Option<Value> {
+    let Value::Obj(l) = list else { return None };
+    match &mut *l.x.borrow_mut() {
+        Ext::List(items) | Ext::Arr(items) => items.get_mut(k).map(|v| match new {
+            Some(n) => std::mem::replace(v, n),
+            None => v.clone(),
+        }),
+        _ => None,
     }
 }
 
