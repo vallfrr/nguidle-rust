@@ -622,7 +622,8 @@ impl DesktopLayout {
         for (panel, px) in panels {
             let (t, b) = vertical_bounds(px);
             let button = with_go(&go_of(&panel), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
-            if left(px) > 200.0 || !visible(px) || t < page_top + 40.0 || button || !framed(&go_of(&panel)) {
+            // (a panel set in from the page's edge puts no line on the seam)
+            if left(px) > self.content_left() + 6.0 || !visible(px) || t < page_top + 40.0 || button || !framed(&go_of(&panel)) {
                 continue;
             }
             if column_bolts.iter().any(|y| (y - t).abs() < 34.0) {
@@ -840,6 +841,11 @@ impl DesktopLayout {
         }).collect()
     }
 
+    /// The top of the highest visible child.
+    fn cells_top(&self, group: &Value, gx: Xf) -> Option<f32> {
+        self.cells(group, gx).iter().map(|(_, x)| vertical_bounds(*x).0).reduce(f32::min)
+    }
+
     /// Scales a group of cells about the middle of its top edge.
     fn scale_group(&mut self, group: &[(Value, Xf)], k: f32) {
         let Some([x0, y0, x1, _]) = group_bounds(group) else { return };
@@ -1043,6 +1049,8 @@ impl DesktopLayout {
         }
         // Gold Diggers: nothing scrolls, the totals are one line
         if let Some((menu, mx)) = self.named_in(page, "Gold Diggers Menu") {
+            // the totals' box would cover the last line of the diggers above it
+            self.frameless.extend(self.named(&menu, mx, "Bottom Panel").and_then(|(n, _)| id(&n)));
             self.no_block = true;
             if let Some((info, _)) = self.named_in(page, "Bottom Panel").and_then(|(b, bx)| self.named(&b, bx, "Info Text")) {
                 tidy(self, &info, 5);
@@ -1107,6 +1115,13 @@ impl DesktopLayout {
             }
             for (node, at) in self.sel_with_text_where(&menu, mx, &|t| t.trim().split(" * ").count() == 2 && t.trim().split(" * ").all(|n| n.parse::<u32>().is_ok())) {
                 self.banish(&node, at);
+            }
+            // what was under them comes up below the column's heading, spaced like the other columns
+            for (name, top) in [("Number Display Style", 145.0), ("Themes", 244.0)] {
+                if let Some((group, gx)) = self.named(&menu, mx, name) {
+                    let Some(first) = self.cells_top(&group, gx) else { continue };
+                    self.map_rects(&group, gx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + top - first, b - t) });
+                }
             }
         }
         // Challenges: no line between the title and the current challenge
@@ -1435,7 +1450,7 @@ impl DesktopLayout {
             let beyond = (list.full - (list.bottom - list.top)).max(0.0);
             let range = chosen.get(&k).map_or(0.0, |comp| native_scroll(vm, comp).0.min(beyond));
             // the rows the game's own scroll stops short of (a bottom line and its margin) are scrolled here
-            let foot = if range > 0.01 { (beyond - range).min(FRAME_LINE + 4.0) } else { 0.0 };
+            let foot = if range > 0.01 { (beyond - range).min(3.0 * FRAME_LINE) } else { 0.0 };
             let head = if extra + range > 0.01 { list.head } else { 0.0 };
             added.insert(k, head + foot);
             inner.insert(k, (self.pan(k, extra + head + foot) - head, rows));
@@ -1709,11 +1724,15 @@ impl DesktopLayout {
             _ => (tr.clone(), self.holder.get(&id(tr)?).copied().unwrap_or(x), 0.0),
         };
         self.unclipped.set(true);
+        let boxes = self.frame_edges.borrow().len();
         self.rows_of(vm, &node, at, &none, &mut solid, &mut lists);
         self.unclipped.set(false);
         let bottom = solid.iter().map(|s| s.1).chain(lists.iter().map(|l| l.bottom)).fold(f32::MIN, f32::max);
         // a framed box also needs its bottom line (8 rows) and a margin
         let margin = if framed(&go_of(tr)) { 12.0 } else { 2.0 };
+        // the box around the last row is shown down to its own bottom line
+        let edge = self.frame_edges.borrow()[boxes..].iter().copied().filter(|e| *e <= bottom + 3.0 * FRAME_LINE).fold(f32::MIN, f32::max);
+        let bottom = if framed(&go_of(tr)) { bottom.max(edge - 2.0) } else { bottom };
         // (a tall one is a backdrop, not a row)
         let first = solid.iter().filter(|s| s.1 - s.0 < 60.0).map(|s| s.0 + PAD).chain(lists.iter().map(|l| l.top)).fold(f32::MAX, f32::min);
         (bottom > f32::MIN).then(|| (first + shift - top, (bottom + shift - top + margin).max(0.0)))

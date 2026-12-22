@@ -445,7 +445,9 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     pad(vm, Pad::Prev);
     r.check("cursor memory", crate::focus::focused_label(vm) == mark && mark.is_some(), format!("{mark:?} after a round trip through the next menu"));
     // the right stick scrolls the page (no selection needed): the first menu with something that scrolls at 120 %
-    let panned = |vm: &Vm| vm.eng.desktop_layout.pans.values().sum::<f32>();
+    // (a list of the game's moves by itself first, the console's own pan covers the rest)
+    let panned = |vm: &Vm| vm.eng.desktop_layout.pans.values().sum::<f32>()
+        + vm.eng.desktop_layout.regions.iter().filter(|r| !r.native.is_null()).map(|r| crate::desktop_layout::native_offset(vm, &r.native)).sum::<f32>();
     let (mut pans_before, mut pans_after) = (0.0, 0.0);
     for menu in [11, 0, 4, 5, 13, 20, 24, 30, 32, 41, 49, 53, 12, 21, 39] {
         steps(vm, &[&format!("menu,{menu}")]);
