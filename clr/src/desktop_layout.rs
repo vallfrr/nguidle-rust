@@ -94,6 +94,8 @@ pub struct ScrollRegion {
     pub native_off: f32,
     pub track: [f32; 4],
     content: f32,
+    /// its position counts from the end (a log)
+    pub from_end: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -913,7 +915,7 @@ impl DesktopLayout {
                 let (Some((t, tx)), Some((b, bx))) = (self.named(&p, px, text), self.named(&p, px, bar)) else { continue };
                 let Some(real) = self.text_height(vm, &t, tx, 3) else { continue };
                 let background = self.named(&b, bx, "Background").map_or(bx, |(_, x)| x);
-                let want = vertical_bounds(tx).0 + real + 8.0;
+                let want = vertical_bounds(tx).0 + real + 5.0;
                 let dy = want - vertical_bounds(background).0;
                 if dy < 0.0 {
                     self.map_rects(&b, bx, &|r| { let (t, bottom) = vertical_bounds(r); vertical(r, t + dy, bottom - t) });
@@ -925,11 +927,16 @@ impl DesktopLayout {
                 let Some((p, px)) = self.named(&menu, mx, parent) else { continue };
                 top = top.min(vertical_bounds(px).0);
                 if let Some(bg) = self.named(&p, px, bar).and_then(|(b, bx)| self.named(&b, bx, "Background")) {
-                    bottom = bottom.max(vertical_bounds(bg.1).1);
+                    let (t, b) = vertical_bounds(bg.1);
+                    bottom = bottom.max(b);
+                    // room for the six lines of an enemy with a type, whoever is there: the page keeps its shape between fights
+                    if let Some((text, tx)) = self.named(&p, px, "Player") {
+                        bottom = bottom.max(vertical_bounds(tx).0 + 6.0 * line_height(&text) + 5.0 + b - t);
+                    }
                 }
             }
             if bottom > top {
-                bottom += 12.0;
+                bottom += 9.0;
                 for parent in ["Player Display", "Enemy Display"] {
                     if let Some((p, px)) = self.named(&menu, mx, parent) {
                         self.resize_own(&p, px, vertical(px, top, bottom - top));
@@ -1339,7 +1346,7 @@ impl DesktopLayout {
             eprintln!("[fit] region view {view:?} extra {extra:.0} native {native_range:.0} bar {bar:?}");
         }
         if bar[3] > bar[1] {
-            self.regions.push(ScrollRegion { key, owner, view, extra, native, native_range, native_off, track: bar, content: content.max(1.0) });
+            self.regions.push(ScrollRegion { key, owner, view, extra, native, native_range, native_off, track: bar, content: content.max(1.0), from_end: false });
         }
     }
 
@@ -1513,6 +1520,9 @@ impl DesktopLayout {
         for ListSpan { tr: vp, top: a, bottom: b, real, full, .. } in lists {
             let k = id(&vp).unwrap_or(0);
             let (t, e) = (f(a), f(b));
+            if with_go(&go_of(&vp), |g| self.quiet.contains(&g.name.as_str())).unwrap_or(false) && self.fit_log(vm, &vp, t, e) {
+                continue;
+            }
             let extra = (real.min(b - a) - (e - t)).max(0.0);
             let Some(x) = self.rects.get(&k).copied() else { continue };
             let (x0, x1) = (left(x), left(x) + width(x));
@@ -1548,6 +1558,30 @@ impl DesktopLayout {
                 self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range + added - header - inset);
             }
         }
+    }
+
+    /// A log (the adventure's) shows its last lines, whole ones only; the stick goes back up through the older ones.
+    fn fit_log(&mut self, vm: &Vm, view: &Value, top: f32, bottom: f32) -> bool {
+        let Some(x) = id(view).and_then(|k| self.rects.get(&k).copied()) else { return false };
+        let Some((log, lx)) = self.named(view, x, "Log Text") else { return false };
+        let (Some(height), line) = (self.text_height(vm, &log, lx, 1), line_height(&log)) else { return false };
+        if line < 1.0 { return false; }
+        // on screen a line is a whole number of pixels
+        let (height, line) = ((height / line).round() * line.round(), line.round());
+        let end = bottom - FRAME_LINE - 4.0;
+        let shown = ((end - top - 2.0) / line).floor() * line;
+        let key = id(view).unwrap_or(0);
+        let extra = (height - shown).max(0.0);
+        let back = (self.pan(key, extra) / line).round() * line;
+        let by = end - shown - extra + back - vertical_bounds(lx).0;
+        self.slide(&log, lx, [0.0, -by]);
+        let clip = [left(x), end - shown, left(x) + width(x) - FRAME_LINE, end];
+        self.clips.insert(key, ScrollClip { bounds: clip, rows: None });
+        self.region(key, key, clip, extra, Value::Null, 0.0, 0.0, [-100.0, 0.0, -90.0, 10.0], height);
+        if let Some(region) = self.regions.last_mut().filter(|r| r.key == key) {
+            region.from_end = true;
+        }
+        true
     }
 
     fn reserve_scrollbar_gutter(&mut self, block: &Value, at: Xf, rows: Option<&str>, left_edge: f32, right_edge: f32) {
@@ -1703,12 +1737,12 @@ impl DesktopLayout {
         }
         if content {
             let (mut a, mut b) = (top, top + h);
-            if let Some((comp, align)) = text {
+            if let Some((comp, align)) = &text {
                 // a lone text takes its real lines, placed as its anchor puts them in the rectangle
-                if let Some(real) = self.measure(vm, &comp, w, id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
+                if let Some(real) = self.measure(vm, comp, w, id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
                     if real + 1.0 < h {
                         let slack = h - real;
-                        a = top + slack * (align / 3) as f32 / 2.0;
+                        a = top + slack * (*align / 3) as f32 / 2.0;
                         b = a + real;
                     }
                 }
@@ -1721,6 +1755,10 @@ impl DesktopLayout {
                 eprintln!("[fit] solid {:.0}-{:.0} {}", a, b, with_go(&go, |g| g.name.clone()).unwrap_or_default());
             }
             solid.push((a - PAD, b + PAD));
+            if text.is_some() && b - a > 30.0 {
+                // the first line of a long text is a row of its own (`content_rows` takes a tall solid for a backdrop)
+                solid.push((a - PAD, a + 20.0));
+            }
         }
         self.rows_children(vm, tr, x, views, solid, lists);
     }
@@ -2076,6 +2114,11 @@ fn width(x: Xf) -> f32 {
     x.w * x.scale[0].abs()
 }
 
+/// The height of one line of a text (the game's Arial).
+fn line_height(tr: &Value) -> f32 {
+    with_go(&go_of(tr), |g| g.comps.iter().find_map(|c| with_comp(c, |c| if let CK::Text(t) = &c.k { Some(t.size as f32 * 1.15) } else { None }).flatten())).flatten().unwrap_or(0.0)
+}
+
 fn left(x: Xf) -> f32 {
     x.origin[0] - x.pivot[0] * width(x)
 }
@@ -2224,7 +2267,7 @@ mod tests {
         let block = ScrollRegion {
             key: 10, owner: 10, view: [0.0, 10.0, 100.0, 110.0],
             extra: 40.0, native: Value::Null, native_range: 60.0,
-            native_off: 60.0, track: [100.0, 10.0, 110.0, 110.0], content: 200.0,
+            native_off: 60.0, track: [100.0, 10.0, 110.0, 110.0], content: 200.0, from_end: false,
         };
         assert_eq!(block.grip(0.0), (40.0, 50.0));
         assert_eq!(block.grip(40.0), (60.0, 50.0));
