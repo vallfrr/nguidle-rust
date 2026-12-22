@@ -15,7 +15,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 pub struct FxHasher(u64);
 impl Hasher for FxHasher {
     fn finish(&self) -> u64 {
-        self.0
+        // the map picks its bucket with the low bits, which a multiplication leaves poor (always 0 for a pointer's)
+        self.0.rotate_left(26)
     }
     fn write(&mut self, bytes: &[u8]) {
         for b in bytes {
@@ -50,11 +51,13 @@ pub(crate) fn read_field(value: &Value, (ty, slot): (u32, usize)) -> Option<Valu
 pub struct Vm {
     pub prog: Rc<Program>,
     pub types: Vec<TypeInfo>,
-    pub type_ids: HashMap<String, u32>,
+    pub type_ids: FxMap<String, u32>,
     pub n_user: u32,
     pub statics: Vec<Vec<Value>>,
     pub slots: Vec<Value>,
     pub vcache: FxMap<(u32, u32), u32>,
+    /// `find_virtual_by_name` answers, by (type, argument count) then name
+    named_virtuals: FxMap<(u32, usize), FxMap<Box<str>, Option<u32>>>,
     pub scratch: Vec<Vec<Value>>,
     pub targs: Option<Rc<Vec<Ty>>>,
     pub missing: HashSet<String>,
@@ -93,7 +96,7 @@ impl Vm {
     fn from_program(mut prog: Program, types: Vec<TypeInfo>) -> Vm {
         prog.fix_fslot(&types);
         let n_user = types.len() as u32;
-        let mut type_ids = HashMap::new();
+        let mut type_ids = FxMap::default();
         for (i, t) in types.iter().enumerate() {
             type_ids.insert(t.name.clone(), i as u32);
         }
@@ -106,6 +109,7 @@ impl Vm {
             statics,
             slots: Vec::with_capacity(1 << 16),
             vcache: FxMap::default(),
+            named_virtuals: FxMap::default(),
             scratch: vec![],
             targs: None,
             missing: HashSet::new(),
@@ -501,6 +505,16 @@ impl Vm {
         m
     }
 
+    /// Shortens the stack to `len` values.
+    #[inline(always)]
+    fn drop_to(&mut self, len: usize) {
+        while self.slots.len() > len {
+            if let Some(v) = self.slots.pop() {
+                discard(v);
+            }
+        }
+    }
+
     pub fn call_at(&mut self, mid: u32, base: usize) -> R<Value> {
         // the program and the code live as long as the VM: no Rc clone
         let prog: &Program = unsafe { &*(&*self.prog as *const Program) };
@@ -520,7 +534,7 @@ impl Vm {
             };
             if let Some(value) = native {
                 GUARD_HITS[mi.guard as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.slots.truncate(base);
+                self.drop_to(base);
                 return Ok(value);
             }
         }
@@ -588,12 +602,12 @@ impl Vm {
             };
             if let Some(value) = result {
                 GUARD_HITS[mi.guard as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.slots.truncate(base);
+                self.drop_to(base);
                 return Ok(value);
             }
         }
         if self.depth > 600 {
-            self.slots.truncate(base);
+            self.drop_to(base);
             return self.throw("System.StackOverflowException", "depth");
         }
         // Each successful Titan auto-kill returns immediately. Until then, its
@@ -659,7 +673,7 @@ impl Vm {
         }
         self.callstack.pop();
         self.depth -= 1;
-        self.slots.truncate(base);
+        self.drop_to(base);
         r
     }
 
@@ -673,10 +687,18 @@ impl Vm {
     fn call_native_args(&mut self, f: NativeFn, argc: usize, ret: bool, targs: &Option<Rc<Vec<Ty>>>) -> R<()> {
         let at = self.slots.len() - argc;
         let mut args = self.scratch.pop().unwrap_or_default();
-        args.extend(self.slots.drain(at..));
+        args.reserve(argc);
+        // SAFETY: moves the last `argc` values of the stack into `args` (empty, with room for them)
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.slots.as_ptr().add(at), args.as_mut_ptr(), argc);
+            self.slots.set_len(at);
+            args.set_len(argc);
+        }
         self.targs = if targs.is_some() { targs.clone() } else { None };
         let r = f(self, &mut args);
-        args.clear();
+        while let Some(v) = args.pop() {
+            discard(v);
+        }
         self.scratch.push(args);
         let r = r?;
         if ret {
@@ -738,7 +760,16 @@ impl Vm {
     }
 
     /// Virtual dispatch by name for calls through external types (IEnumerator.MoveNext...).
-    pub fn find_virtual_by_name(&self, ty: u32, name: &str, argc: usize) -> Option<u32> {
+    pub fn find_virtual_by_name(&mut self, ty: u32, name: &str, argc: usize) -> Option<u32> {
+        if let Some(found) = self.named_virtuals.get(&(ty, argc)).and_then(|names| names.get(name)) {
+            return *found;
+        }
+        let found = self.search_virtual_by_name(ty, name, argc);
+        self.named_virtuals.entry((ty, argc)).or_default().insert(name.into(), found);
+        found
+    }
+
+    fn search_virtual_by_name(&self, ty: u32, name: &str, argc: usize) -> Option<u32> {
         let mut t = Some(ty);
         while let Some(x) = t {
             if let Some(v) = self.types[x as usize].methods.get(name) {

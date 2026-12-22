@@ -1,7 +1,6 @@
 //! Value model of the CIL interpreter (dynamic typing).
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Result: `Err` carries the CLR exception object (Value::Obj).
@@ -76,7 +75,7 @@ pub enum HKey {
 #[derive(Default)]
 pub struct Dict {
     pub entries: Vec<Option<(Value, Value)>>,
-    pub index: HashMap<HKey, usize>,
+    pub index: crate::vm::FxMap<HKey, usize>,
     pub live: usize,
 }
 
@@ -130,6 +129,16 @@ pub fn hkey(v: &Value) -> HKey {
         }
         Value::Struct(s) => HKey::T(s.f.iter().map(hkey).collect()),
         Value::Ptr(p) => HKey::P(Rc::as_ptr(p) as *const u8 as usize),
+    }
+}
+
+/// Drops a value; a plain one (null, a number) owns nothing, so the general drop code is not called for it.
+#[inline(always)]
+pub(crate) fn discard(v: Value) {
+    if matches!(v, Value::Null | Value::I32(_) | Value::I64(_) | Value::F32(_) | Value::F64(_)) {
+        std::mem::forget(v);
+    } else {
+        drop(v);
     }
 }
 

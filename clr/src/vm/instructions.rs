@@ -5,34 +5,22 @@ impl Vm {
     /// pushing the intermediate objects to the evaluation stack.
     #[inline]
     fn load_slot(&mut self, code: &Code, slot: usize, pc: &mut usize) {
-        fn read(value: &Value, field: u32) -> Option<Value> {
-            match value {
-                Value::Obj(object) => Some(object.f.borrow()[field as usize].clone()),
-                Value::Struct(value) => Some(value.f[field as usize].clone()),
-                _ => None,
-            }
-        }
-
-        let source = &self.slots[slot];
-        let Some(Op::Ldfld(field)) = code.ops.get(*pc) else {
-            self.slots.push(source.clone());
-            return;
-        };
-        let Some(mut value) = read(source, *field) else {
-            self.slots.push(source.clone());
-            return;
-        };
-        *pc += 1;
-        self.steps += 1;
-        while let Some(Op::Ldfld(field)) = code.ops.get(*pc) {
+        let mut value: *const Value = &self.slots[slot];
+        // SAFETY (ops): a load is never a method's last instruction
+        while let Op::Ldfld(field) = unsafe { code.ops.get_unchecked(*pc) } {
             // Leave pointer loads and exceptions to the regular opcode, at the
             // same instruction and with the same operand it would have seen.
-            let Some(next) = read(&value, *field) else { break };
-            value = next;
+            // SAFETY: the stack keeps the first object alive and each object keeps the next one; nothing runs, so
+            // nothing is written or freed, before the clone below.
+            value = match unsafe { &*value } {
+                Value::Obj(object) => unsafe { &(&*object.f.as_ptr())[*field as usize] },
+                Value::Struct(value) => &value.f[*field as usize],
+                _ => break,
+            };
             *pc += 1;
             self.steps += 1;
         }
-        self.slots.push(value);
+        self.slots.push(unsafe { &*value }.clone());
     }
 
     /// Executes one instruction. `Ok(Some(v))` = return from the method.
@@ -46,6 +34,31 @@ impl Vm {
             ($v:expr) => {{
                 let __v = $v;
                 self.slots.push(__v)
+            }};
+        }
+        macro_rules! test {
+            ($f:ident $(, $arg:expr)*) => {{
+                let b = pop!();
+                let a = pop!();
+                let r = $f(&a, &b $(, $arg)*);
+                discard(a);
+                discard(b);
+                r
+            }};
+        }
+        // two numbers of one type are most of the work: computed here, the other cases in `arith`
+        macro_rules! binary {
+            ($op:expr) => {{
+                let b = pop!();
+                let a = pop!();
+                let r = match (&a, &b) {
+                    (Value::F32(x), Value::F32(y)) => Value::F32(cil_interp::arith_f32(*x, *y, $op)),
+                    (Value::I32(x), Value::I32(y)) => Value::I32(cil_interp::arith_i32(*x, *y, $op)),
+                    _ => arith(&a, &b, $op),
+                };
+                discard(a);
+                discard(b);
+                push!(r)
             }};
         }
         loop {
@@ -66,14 +79,14 @@ impl Vm {
                 }
                 Op::Starg(i) => {
                     let v = pop!();
-                    self.slots[base + *i as usize] = v;
+                    discard(std::mem::replace(&mut self.slots[base + *i as usize], v));
                 }
                 Op::Ldloc(i) => {
                     self.load_slot(code, base + code.nargs + *i as usize, pc);
                 }
                 Op::Stloc(i) => {
                     let v = pop!();
-                    self.slots[base + code.nargs + *i as usize] = v;
+                    discard(std::mem::replace(&mut self.slots[base + code.nargs + *i as usize], v));
                 }
                 Op::Ldarga(i) => push!(Value::Ptr(Rc::new(Ptr::Slot(base + *i as usize)))),
                 Op::Ldloca(i) => push!(Value::Ptr(Rc::new(Ptr::Slot(base + code.nargs + *i as usize)))),
@@ -91,21 +104,9 @@ impl Vm {
                 Op::Pop => {
                     pop!();
                 }
-                Op::Add => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::Add));
-                }
-                Op::Sub => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::Sub));
-                }
-                Op::Mul => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::Mul));
-                }
+                Op::Add => binary!(ArOp::Add),
+                Op::Sub => binary!(ArOp::Sub),
+                Op::Mul => binary!(ArOp::Mul),
                 Op::Div(u) => {
                     let b = pop!();
                     let a = pop!();
@@ -131,21 +132,9 @@ impl Vm {
                     }
                     push!(if *u { arith(&a, &b, ArOp::RemUn) } else { arith(&a, &b, ArOp::Rem) });
                 }
-                Op::And => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::And));
-                }
-                Op::Or => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::Or));
-                }
-                Op::Xor => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(arith(&a, &b, ArOp::Xor));
-                }
+                Op::And => binary!(ArOp::And),
+                Op::Or => binary!(ArOp::Or),
+                Op::Xor => binary!(ArOp::Xor),
                 Op::Shl => {
                     let n = pop!().as_i32() as u32;
                     let a = pop!();
@@ -214,72 +203,54 @@ impl Vm {
                     }
                     push!(arith(&a, &b, o));
                 }
-                Op::Ceq => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(Value::bool(values_eq(&a, &b)));
-                }
-                Op::Cgt(u) => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(Value::bool(compare(&a, &b, *u, Cmp::Gt)));
-                }
-                Op::Clt(u) => {
-                    let b = pop!();
-                    let a = pop!();
-                    push!(Value::bool(compare(&a, &b, *u, Cmp::Lt)));
-                }
+                Op::Ceq => push!(Value::bool(test!(values_eq))),
+                Op::Cgt(u) => push!(Value::bool(test!(compare, *u, Cmp::Gt))),
+                Op::Clt(u) => push!(Value::bool(test!(compare, *u, Cmp::Lt))),
                 Op::Br(t) => *pc = *t,
                 Op::Brtrue(t) => {
-                    if pop!().as_bool() {
+                    let v = pop!();
+                    let jump = v.as_bool();
+                    discard(v);
+                    if jump {
                         *pc = *t;
                     }
                 }
                 Op::Brfalse(t) => {
-                    if !pop!().as_bool() {
+                    let v = pop!();
+                    let jump = !v.as_bool();
+                    discard(v);
+                    if jump {
                         *pc = *t;
                     }
                 }
                 Op::Beq(t) => {
-                    let b = pop!();
-                    let a = pop!();
-                    if values_eq(&a, &b) {
+                    if test!(values_eq) {
                         *pc = *t;
                     }
                 }
                 Op::Bne(t) => {
-                    let b = pop!();
-                    let a = pop!();
-                    if !values_eq(&a, &b) {
+                    if !test!(values_eq) {
                         *pc = *t;
                     }
                 }
                 Op::Bge(u, t) => {
-                    let b = pop!();
-                    let a = pop!();
                     // a >= b  ==  !(a < b)  (except NaN: ordered bge -> false if NaN)
-                    if compare(&a, &b, *u, Cmp::Ge) {
+                    if test!(compare, *u, Cmp::Ge) {
                         *pc = *t;
                     }
                 }
                 Op::Bgt(u, t) => {
-                    let b = pop!();
-                    let a = pop!();
-                    if compare(&a, &b, *u, Cmp::Gt) {
+                    if test!(compare, *u, Cmp::Gt) {
                         *pc = *t;
                     }
                 }
                 Op::Ble(u, t) => {
-                    let b = pop!();
-                    let a = pop!();
-                    if compare(&a, &b, *u, Cmp::Le) {
+                    if test!(compare, *u, Cmp::Le) {
                         *pc = *t;
                     }
                 }
                 Op::Blt(u, t) => {
-                    let b = pop!();
-                    let a = pop!();
-                    if compare(&a, &b, *u, Cmp::Lt) {
+                    if test!(compare, *u, Cmp::Lt) {
                         *pc = *t;
                     }
                 }
@@ -291,11 +262,15 @@ impl Vm {
                 }
                 Op::Conv(t) => {
                     let a = pop!();
-                    push!(convert(&a, t));
+                    let r = convert(&a, t);
+                    discard(a);
+                    push!(r);
                 }
                 Op::ConvOvf(t, _u) => {
                     let a = pop!();
-                    push!(convert(&a, t));
+                    let r = convert(&a, t);
+                    discard(a);
+                    push!(r);
                 }
                 Op::ConvRUn => {
                     let a = pop!();
@@ -350,13 +325,21 @@ impl Vm {
                 }
                 Op::CallVirtExt { name, argc, f, ret, targs } => {
                     let at = self.slots.len() - *argc;
-                    let recv = self.slots[at].clone();
-                    self.null_check(&recv)?;
                     // user object? -> dispatch by name
-                    let user_ty = match &self.deref_peek(&recv) {
-                        Value::Obj(o) if o.ty < self.n_user || self.types[o.ty as usize].user.is_some() => Some(o.ty),
-                        Value::Struct(s) if s.ty < self.n_user => Some(s.ty),
+                    let user = |vm: &Vm, v: &Value| match v {
+                        Value::Obj(o) if o.ty < vm.n_user || vm.types[o.ty as usize].user.is_some() => Some(o.ty),
+                        Value::Struct(s) if s.ty < vm.n_user => Some(s.ty),
                         _ => None,
+                    };
+                    let user_ty = match &self.slots[at] {
+                        Value::Null => return self.throw("System.NullReferenceException", "Object reference not set to an instance of an object"),
+                        Value::Ptr(p) => {
+                            let p = p.clone();
+                            let v = self.load_ptr(&p);
+                            let v = self.deref(v);
+                            user(self, &v)
+                        }
+                        v => user(self, v),
                     };
                     if let Some(ty) = user_ty {
                         if let Some(m) = self.find_virtual_by_name(ty, name, *argc) {
@@ -750,17 +733,6 @@ impl Vm {
                     return self.throw("System.InvalidProgramException", s);
                 }
             }
-        }
-    }
-
-    fn deref_peek(&mut self, v: &Value) -> Value {
-        match v {
-            Value::Ptr(p) => {
-                let p = p.clone();
-                let x = self.load_ptr(&p);
-                if let Value::Ptr(_) = x { self.deref_peek(&x) } else { x }
-            }
-            o => o.clone(),
         }
     }
 }
