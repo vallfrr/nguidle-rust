@@ -15,6 +15,7 @@
 - Console mode: Settings no longer scrolls, the Daily Spin table has even rows, and the whole card deck is shown with its texts complete.
 - Console mode: the panels beside the player column keep their frame and background (Basic Training, Settings, Hacks, Spend EXP), the last cells of a list show their bottom line, and the first Settings column has no gap.
 - Console mode: Cooking's ingredients are centred, and the dish box stays clear of the frame line.
+- Console mode: the seven tabs of Spend EXP are on one row (the third resource's tab overlapped the others), which shows more of each page.
 
 ## [0.12.24] - 2026-12-17
 
