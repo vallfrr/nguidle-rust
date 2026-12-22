@@ -218,8 +218,7 @@ pub(crate) struct Restore {
 impl Restore {
     pub fn apply(self, vm: &mut Vm) {
         for (tr, axis, min, max) in self.anchors {
-            with_tr(&tr, |t| { t.amin[axis] = min; t.amax[axis] = max; });
-            mark_dirty(&tr);
+            crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, &tr, axis, (min, max));
         }
         for (tr, position) in self.positions {
             set_world_pos(vm, &tr, position);
@@ -227,7 +226,7 @@ impl Restore {
         }
         for (comp, color) in self.colors {
             with_comp(&comp, |c| if let CK::Text(text) = &mut c.k { text.color = color; });
-            mark_dirty(&comp);
+            mark_visual(&comp);
         }
     }
 }
@@ -246,15 +245,10 @@ pub(crate) fn present(vm: &mut Vm, time: f64) -> Restore {
             let edge = if bar.reverse { 1.0 - value } else { value };
             let fill = if bar.reverse { (edge, 1.0) } else { (0.0, edge) };
             for (tr, (min, max)) in [(&bar.fill, fill), (&bar.handle, (edge, edge))] {
-                if let Some((old_min, old_max)) = with_tr(tr, |t| {
-                    let old = (t.amin[bar.axis], t.amax[bar.axis]);
-                    t.amin[bar.axis] = min;
-                    t.amax[bar.axis] = max;
-                    old
-                }) {
+                if let Some((old_min, old_max)) = with_tr(tr, |t| (t.amin[bar.axis], t.amax[bar.axis])) {
                     if (old_min, old_max) != (min, max) {
                         undo.anchors.push((tr.clone(), bar.axis, old_min, old_max));
-                        mark_dirty(tr);
+                        crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, tr, bar.axis, (min, max));
                     }
                 }
             }
@@ -279,7 +273,7 @@ pub(crate) fn present(vm: &mut Vm, time: f64) -> Restore {
         }).flatten();
         if let Some(old) = old {
             undo.colors.push((fade.text.clone(), old));
-            mark_dirty(&fade.text);
+            mark_visual(&fade.text);
         }
     }
     undo

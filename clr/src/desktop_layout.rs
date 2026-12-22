@@ -56,6 +56,27 @@ pub struct DesktopLayout {
     quiet: Vec<&'static str>,
     /// rows_of counts what is below the screen too (measuring a scroll view's content)
     unclipped: std::cell::Cell<bool>,
+    /// what the rectangles were computed from (none: compute them again)
+    stamp: Option<Stamp>,
+    /// the texts measured by the last rebuild
+    measured: std::cell::RefCell<Vec<Measured>>,
+}
+
+/// Everything a rebuild reads that is not the scene (whose changes bump the epochs).
+#[derive(Clone, PartialEq)]
+struct Stamp {
+    epochs: (u32, u32, u32),
+    view: [u32; 2],
+    console: [bool; 2],
+    pans: Vec<(usize, u32)>,
+    slots: [usize; 3],
+}
+
+struct Measured {
+    comp: Value,
+    width: f32,
+    tidy: u8,
+    height: Option<f32>,
 }
 
 /// Something that scrolls in console mode. `view` is on screen (x0, y0, x1, y1; rows, y down); `extra` rows are hidden
@@ -234,6 +255,7 @@ impl DesktopLayout {
         let min = if self.console { 0.0 } else { BASE + 0.01 };
         self.width = if width.is_finite() && width > min { width } else { 0.0 };
         if self.width == 0.0 {
+            self.stamp = None;
             self.rects.clear();
         }
     }
@@ -241,6 +263,23 @@ impl DesktopLayout {
     /// Changes whenever a console scroll offset changes (cached quads of the subtrees below a fixed frame depend on it).
     pub fn pan_stamp(&self) -> f32 {
         self.pans.values().sum::<f32>() + self.pans.len() as f32 * 0.001 + f32::from(u8::from(self.console))
+    }
+
+    /// The layout's result as text lines, for `check`.
+    fn picture(&self) -> Vec<String> {
+        // a bar's own rectangle is placed again without a rebuild: compared to a tenth of a row
+        let n = |v: f32| (v * 10.0).round() / 10.0 + 0.0;
+        let mut out: Vec<String> = self.rects.iter().map(|(k, r)| format!("rect {k:x} {:?}", [r.origin[0], r.origin[1], r.w, r.h, r.scale[0], r.scale[1]].map(n))).collect();
+        out.extend(self.clips.iter().map(|(k, c)| format!("clip {k:x} {:?} {:?}", c.bounds, c.rows)));
+        out.extend(self.tidy.iter().map(|t| format!("tidy {t:?}")));
+        out.extend(self.relabel.iter().map(|t| format!("relabel {t:?}")));
+        out.extend(self.frameless.iter().map(|t| format!("frameless {t:?}")));
+        out.extend(self.text_fit.iter().map(|t| format!("text_fit {t:?}")));
+        out.extend(self.regions.iter().map(|r| format!("region {} {:?} {} {} {} {:?} {}", r.key, r.view, r.extra, r.native_range, r.native_off, r.track, r.content)));
+        out.extend(self.pans.iter().map(|p| format!("pan {p:?}")));
+        out.push(format!("modal {} shift {}", self.console_modal, self.shift));
+        out.sort();
+        out
     }
 
     pub(crate) fn clip_scroll_child(&self, parent: &Value, child: &Value) -> Option<[f32; 4]> {
@@ -279,6 +318,7 @@ impl DesktopLayout {
         self.console_view_h = 0.0;
         self.console_modal = false;
         self.shift = 0.0;
+        self.stamp = None;
         self.rects.clear();
         self.clips.clear();
         self.text_fit.clear();
@@ -304,7 +344,42 @@ impl DesktopLayout {
         self.rects.get(&id(tr)?).copied()
     }
 
+    fn stamp(&self, vm: &Vm) -> Stamp {
+        let key = |v: Option<Value>| v.as_ref().and_then(id).unwrap_or(0);
+        let (panel, shade) = crate::save_slots::content_panels(vm).unzip();
+        Stamp {
+            epochs: crate::unity::layout_epochs(),
+            view: [self.width.to_bits(), self.console_view_h.to_bits()],
+            console: [self.console, self.console_hold],
+            pans: self.pans.iter().map(|(k, pan)| (*k, pan.to_bits())).collect(),
+            slots: [key(panel), key(shade), key(crate::save_slots::steam_achievements_panel(vm))],
+        }
+    }
+
+    /// Whether the last rebuild still holds: nothing moved, and the texts that changed are as tall as before.
+    fn holds(&mut self, vm: &Vm) -> bool {
+        let Some(old) = self.stamp.take() else { return false };
+        let mut now = self.stamp(vm);
+        let texts = std::mem::replace(&mut now.epochs.2, old.epochs.2);
+        if now != old {
+            return false;
+        }
+        if texts != old.epochs.2 && self.measured.borrow().iter().any(|m| crate::render::measure_text(vm, &m.comp, Some(m.width), m.tidy).map(|(_, h)| h) != m.height) {
+            return false;
+        }
+        now.epochs.2 = texts;
+        self.stamp = Some(now);
+        true
+    }
+
+    fn measure(&self, vm: &Vm, comp: &Value, width: f32, tidy: u8) -> Option<f32> {
+        let height = crate::render::measure_text(vm, comp, Some(width), tidy).map(|(_, h)| h);
+        self.measured.borrow_mut().push(Measured { comp: comp.clone(), width, tidy, height });
+        height
+    }
+
     fn rebuild(&mut self, vm: &Vm) {
+        self.measured.borrow_mut().clear();
         self.rects.clear();
         self.clips.clear();
         self.text_fit.clear();
@@ -740,7 +815,7 @@ impl DesktopLayout {
     /// The rows a node's text really takes at its width (`tidy`: see `tidy_text`).
     fn text_height(&self, vm: &Vm, tr: &Value, x: Xf, tidy: u8) -> Option<f32> {
         let comp = with_go(&go_of(tr), |g| g.comps.iter().find(|c| with_comp(c, |c| c.enabled && matches!(c.k, CK::Text(_))).unwrap_or(false)).cloned()).flatten()?;
-        crate::render::measure_text(vm, &comp, Some(width(x)), tidy).map(|(_, h)| h)
+        self.measure(vm, &comp, width(x), tidy)
     }
 
     /// Lays a grid's visible cells out again in `cols` columns (reading order kept), centred between `area`'s left and
@@ -1510,7 +1585,7 @@ impl DesktopLayout {
             let (mut a, mut b) = (top, top + h);
             if let Some((comp, align)) = text {
                 // a lone text takes its real lines, placed as its anchor puts them in the rectangle
-                if let Some((_, real)) = crate::render::measure_text(vm, &comp, Some(w), id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
+                if let Some(real) = self.measure(vm, &comp, w, id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
                     if real + 1.0 < h {
                         let slack = h - real;
                         a = top + slack * (align / 3) as f32 / 2.0;
@@ -1772,8 +1847,58 @@ pub(crate) fn rebuild(vm: &mut Vm) {
         return;
     }
     let mut desktop = std::mem::take(&mut vm.eng.desktop_layout);
-    desktop.rebuild(vm);
+    let held = desktop.holds(vm);
+    if held && check() {
+        let before = desktop.picture();
+        desktop.rebuild(vm);
+        let after = desktop.picture();
+        assert!(before == after, "a skipped layout differs:\n{}", before.iter().filter(|l| !after.contains(l)).chain(after.iter().filter(|l| !before.contains(l))).take(20).cloned().collect::<Vec<_>>().join("\n"));
+    } else if !held {
+        desktop.rebuild(vm);
+    }
+    if !held {
+        if crate::unity::layout_log() {
+            crate::elog!("[layout] rebuilt");
+        }
+        desktop.stamp = Some(desktop.stamp(vm));
+    }
     vm.eng.desktop_layout = desktop;
+}
+
+/// `NGU_LAYOUT_CHECK=1`: computes every skipped layout anyway and stops if it differs (tests and long runs).
+fn check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NGU_LAYOUT_CHECK").is_some())
+}
+
+/// Moves the anchors of a slider's fill or handle. Bars move all the time and hold nothing apart: their rectangle follows
+/// alone, without a new layout, when the layout left them where the scene puts them.
+pub(crate) fn set_anchors(desktop: &mut DesktopLayout, tr: &Value, axis: usize, (min, max): (f32, f32)) {
+    let parent = with_tr(tr, |t| t.parent.clone()).unwrap_or_default();
+    let at = |desktop: &DesktopLayout| child_rect(&desktop.rect(&parent)?, tr);
+    let (kept, before) = (desktop.rect(tr), at(desktop));
+    let unchanged = with_tr(tr, |t| {
+        let same = (t.amin[axis], t.amax[axis]) == (min, max);
+        t.amin[axis] = min;
+        t.amax[axis] = max;
+        same
+    }).unwrap_or(true);
+    let shown = crate::unity::mark_visual(tr);
+    if unchanged || !shown {
+        return;
+    }
+    let Some(kept) = kept else { return };
+    match (before, at(desktop), id(tr)) {
+        (Some(before), Some(after), Some(key)) if close(kept, before) && children(tr).is_empty() => {
+            desktop.rects.insert(key, after);
+        }
+        _ => crate::unity::bump_scene(tr),
+    }
+}
+
+fn close(a: Xf, b: Xf) -> bool {
+    [(a.origin[0], b.origin[0]), (a.origin[1], b.origin[1]), (a.w, b.w), (a.h, b.h), (a.scale[0], b.scale[0]), (a.scale[1], b.scale[1])]
+        .iter().all(|(a, b)| (a - b).abs() < 0.02)
 }
 
 /// The text a node shows (its Text component's), empty when it has none.

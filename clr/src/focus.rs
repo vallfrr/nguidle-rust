@@ -482,9 +482,9 @@ pub(crate) fn select_control(vm: &mut Vm, go: &Value) {
 fn set_focus(vm: &mut Vm, go: Value, rect: Option<[f32; 4]>) {
     if !same(&vm.eng.focus, &go) {
         mark_sel_dirty(&vm.eng.focus);
-        mark_dirty(&vm.eng.focus);
+        mark_visual(&vm.eng.focus);
         mark_sel_dirty(&go);
-        mark_dirty(&go);
+        mark_visual(&go);
     }
     vm.eng.focus = go;
     vm.eng.focus_rect = rect;

@@ -105,6 +105,8 @@ Implemented on PC (Windows window and the scripted captures), not yet on the Vit
 2. `console_mode::fit_screen(vm, w, h)` picks the scale: `view()` returns (pixels per game pixel, game rows shown,
    logical width); at 100 % it is the PC fit, above it the zoom is capped so the logical width stays >= 834 rows.
    `DesktopLayout::console_view_h` receives the rows shown.
+   `desktop_layout::rebuild` keeps the last rectangles while nothing they were computed from has changed: `mark_dirty`
+   means "may have moved", `mark_visual` "only looks different"; `NGU_LAYOUT_LOG=1` names what forces a new layout.
 3. `DesktopLayout::rebuild` runs the PC layout (horizontal pass, the page starts where the menu column was) and then
    `console_vertical`: for the player column, the menu list (L held) and the page it computes `runs` (solid content, game
    scroll views, empty bands) with `rows_of` and shrinks, in this order: gaps (a gap that holds a frame line keeps room

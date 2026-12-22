@@ -145,7 +145,7 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             let p = rv(vm, &a[1]);
             let cur = crate::ui::world_pos(vm, &t);
             let np = [sf(&p, 0), sf(&p, 1), sf(&p, 2)];
-            if (cur[0] - np[0]).abs() > 1e-4 || (cur[1] - np[1]).abs() > 1e-4 || with_tr(&t, |x| !x.is_rect && (x.pos[2] - np[2]).abs() > 1e-4).unwrap_or(false) {
+            if (cur[0] - np[0]).abs() > 1e-3 || (cur[1] - np[1]).abs() > 1e-3 || with_tr(&t, |x| !x.is_rect && (x.pos[2] - np[2]).abs() > 1e-4).unwrap_or(false) {
                 crate::motion::world_position_changed(vm, &t, cur, np);
                 crate::ui::set_world_pos(vm, &t, np);
                 mark_dirty(&t);

@@ -205,20 +205,20 @@ fn sel<R>(v: &Value, f: impl FnOnce(&mut SelD) -> R) -> Option<R> {
 }
 
 fn set_text_comp(v: &Value, s: &str) {
+    // what the layouts read of a text besides its height: whether it is blank, and Info 'n Stuff's first page
+    let kind = |s: &str| (s.trim_start().is_empty(), s.trim_start().starts_with("Hey Steam"));
     let changed = with_comp(v, |c| match &mut c.k {
-        CK::Text(t) => {
-            if t.text != s {
-                t.text = s.to_string();
-                true
-            } else {
-                false
-            }
+        CK::Text(t) if t.text != s => {
+            let old = std::mem::replace(&mut t.text, s.to_string());
+            Some(kind(&old) != kind(s))
         }
-        _ => false,
+        _ => None,
     })
-    .unwrap_or(false);
-    if changed {
-        mark_dirty(v);
+    .flatten();
+    if let Some(kind_changed) = changed {
+        if mark_visual(v) {
+            if kind_changed { bump_scene(v) } else { bump_text() }
+        }
         bump_layout(v);
     }
 }
@@ -323,25 +323,12 @@ pub fn slider_visuals(vm: &mut Vm, v: &Value) {
                 crate::motion::slider_changed(vm, v, &fill, &handle, (axis, rev), old.clamp(0.0, 1.0), n);
             }
         }
-        mark_dirty(&fill);
-        mark_dirty(&handle);
-        with_tr(&fill, |t| {
-            t.amin[axis] = if rev { 1.0 - n } else { 0.0 };
-            t.amax[axis] = if rev { 1.0 } else { n };
-        });
-        with_tr(&handle, |t| {
-            let p = if rev { 1.0 - n } else { n };
-            t.amin[axis] = p;
-            t.amax[axis] = p;
-        });
+        let p = if rev { 1.0 - n } else { n };
+        crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, &fill, axis, if rev { (p, 1.0) } else { (0.0, p) });
+        crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, &handle, axis, (p, p));
     } else {
-        mark_dirty(&handle);
-        with_tr(&handle, |t| {
-            let m = (1.0 - size) * n;
-            let (a, b) = if rev { (1.0 - m - size, 1.0 - m) } else { (m, m + size) };
-            t.amin[axis] = a;
-            t.amax[axis] = b;
-        });
+        let m = (1.0 - size) * n;
+        crate::desktop_layout::set_anchors(&mut vm.eng.desktop_layout, &handle, axis, if rev { (1.0 - m - size, 1.0 - m) } else { (m, m + size) });
     }
 }
 
