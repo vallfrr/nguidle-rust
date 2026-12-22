@@ -962,6 +962,7 @@ impl Vm {
             }
         }
         crate::achievements::tick(self);
+        crate::save_slots::report_failed_autosave(self);
         self.eng.motion.clock = None;
         self.mouse_input_finished();
         true

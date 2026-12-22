@@ -8,7 +8,7 @@ use view::*;
 
 pub(crate) use crate::host_platform::before_managed_read;
 use crate::host_platform::flush_pending_autosave;
-pub(crate) use storage::{atomic_write, write_managed_file};
+pub(crate) use storage::{atomic_write, autosave_failed, report_failed_autosave, write_managed_file};
 pub(crate) use storage::record_autosave_slot;
 use storage::*;
 

@@ -122,9 +122,7 @@ impl BackgroundAutosave {
                                         );
                                     }
                                 }
-                                Err(error) => {
-                                    crate::elog!("Could not write the autosave: {error}");
-                                }
+                                Err(error) => crate::save_slots::autosave_failed(&error),
                             }
                         }
                         AutosaveWork::Flush(reply) => {
