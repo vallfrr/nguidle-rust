@@ -1143,6 +1143,24 @@ impl DesktopLayout {
                 self.drop_line(page, &title, vertical_bounds(tx).1);
             }
         }
+        // Spend EXP: the third resource's tab goes at the end of the row of tabs, instead of a row of its own
+        if let Some((tabs, bx)) = self.named_in(page, "Exp Menu 1").or_else(|| self.named_in(page, "Res3 Exp Menu")).and_then(|(m, mx)| self.named(&m, mx, "Buttons")) {
+            let mut row = self.cells(&tabs, bx);
+            row.sort_by(|(_, a), (_, b)| (vertical_bounds(*a).0, left(*a)).partial_cmp(&(vertical_bounds(*b).0, left(*b))).unwrap_or(std::cmp::Ordering::Equal));
+            if let ([(_, first), .., _], Some((last, lx))) = (row.as_slice(), row.last().cloned()) {
+                let ((top, bottom), wide) = (vertical_bounds(*first), 100.0);
+                if vertical_bounds(lx).0 > bottom - 4.0 {
+                    let gap = 4.0;
+                    let mut x = center(bx) - (row[..row.len() - 1].iter().map(|(_, r)| width(*r) + gap).sum::<f32>() + wide) / 2.0;
+                    for (tab, r) in &row[..row.len() - 1] {
+                        self.slide(tab, *r, [x - left(*r), 0.0]);
+                        x += width(*r) + gap;
+                    }
+                    self.map_rects(&last, lx, &|r| vertical(horizontal(r, x, wide), top, bottom - top));
+                    self.text_fit.extend(children(&last).iter().filter_map(id));
+                }
+            }
+        }
         // Cooking: the ingredients are centred like the dish below them, whose box stays clear of the frame line
         if let Some((menu, mx)) = self.named_in(page, "Cooking Canvas") {
             if let Some((grid, gx)) = self.named(&menu, mx, "Ingredient Grid") {
