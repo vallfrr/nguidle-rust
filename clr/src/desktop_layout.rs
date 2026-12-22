@@ -1143,6 +1143,19 @@ impl DesktopLayout {
                 self.drop_line(page, &title, vertical_bounds(tx).1);
             }
         }
+        // Cooking: the ingredients are centred like the dish below them, whose box stays clear of the frame line
+        if let Some((menu, mx)) = self.named_in(page, "Cooking Canvas") {
+            if let Some((grid, gx)) = self.named(&menu, mx, "Ingredient Grid") {
+                if let Some([x0, _, x1, _]) = group_bounds(&self.cells(&grid, gx)) {
+                    self.slide(&grid, gx, [center(mx) - (x0 + x1) / 2.0, 0.0]);
+                }
+            }
+            if let Some((dish, dx)) = self.named(&menu, mx, "Dish UI").and_then(|(d, x)| self.named(&d, x, "Pod Frame")) {
+                let (t, b) = vertical_bounds(dx);
+                self.map_rects(&dish, dx, &|r| r);
+                self.rects.extend(id(&dish).map(|k| (k, vertical(dx, t, b - t - FRAME_LINE / 2.0))));
+            }
+        }
         // Beards: the drawing shrinks (square) rather than scroll
         if let Some((image, ix)) = self.named_in(page, "Beard Menu + AllBeardController").and_then(|(m, mx)| self.named(&m, mx, "Beard Image")) {
             self.grids.push(vec![(image, ix)]);
