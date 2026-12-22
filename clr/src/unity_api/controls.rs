@@ -82,38 +82,45 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
         },
         "UnityEngine.UI.Text::set_fontSize" => |vm, a| {
             let v = rv(vm, &a[0]);
-            with_comp(&v, |c| if let CK::Text(t) = &mut c.k { t.size = a[1].as_i32() });
-            mark_dirty(&v);
-            bump_layout(&v);
+            let new = a[1].as_i32();
+            if with_comp(&v, |c| if let CK::Text(t) = &mut c.k { std::mem::replace(&mut t.size, new) != new } else { false }) == Some(true) {
+                mark_dirty(&v);
+                bump_layout(&v);
+            }
             Ok(Value::Null)
         },
         "UnityEngine.UI.Text::set_alignment" => |vm, a| {
             let v = rv(vm, &a[0]);
-            with_comp(&v, |c| if let CK::Text(t) = &mut c.k { t.align = a[1].as_i32() });
-            mark_dirty(&v);
-            bump_layout(&v);
+            let new = a[1].as_i32();
+            if with_comp(&v, |c| if let CK::Text(t) = &mut c.k { std::mem::replace(&mut t.align, new) != new } else { false }) == Some(true) {
+                mark_dirty(&v);
+                bump_layout(&v);
+            }
             Ok(Value::Null)
         },
         "UnityEngine.UI.Graphic::set_color" => |vm, a| {
             let v = rv(vm, &a[0]);
             let c = to_col(&rv(vm, &a[1]));
-            let (ch, old_text) = with_comp(&v, |k| match &mut k.k {
+            let (ch, shown, old_text) = with_comp(&v, |k| match &mut k.k {
                 CK::Image(i) | CK::RawImage(i) => {
                     let old = std::mem::replace(&mut i.color, c);
                     if i.raycast && (old[3] > 0.0) != (c[3] > 0.0) {
                         invalidate_input();
                     }
-                    (old != c, None)
+                    // the layouts keep no room for a transparent picture
+                    (old != c, (old[3] > 0.01) != (c[3] > 0.01), None)
                 }
                 CK::Text(t) => {
                     let old = std::mem::replace(&mut t.color, c);
-                    (old != c, Some(old))
+                    (old != c, false, Some(old))
                 }
-                _ => (false, None),
+                _ => (false, false, None),
             }).unwrap_or_default();
             if ch {
                 if let Some(old) = old_text { crate::motion::text_color_changed(vm, &v, old, c); }
-                mark_dirty(&v);
+                if mark_visual(&v) && shown {
+                    bump_scene(&v);
+                }
             }
             Ok(Value::Null)
         },
@@ -131,7 +138,11 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             let v = rv(vm, &a[0]);
             let old = with_comp(&v, |k| if let CK::Image(i) = &mut k.k { Some(std::mem::replace(&mut i.sprite, a[1].clone())) } else { None }).flatten();
             if let Some(old) = old.filter(|old| !same(old, &a[1])) {
-                mark_dirty(&v);
+                // framed or not, blank or not: the rest of a sprite is only drawn
+                let kind = |sp: &Value| (sp.is_null(), with_comp(sp, |k| matches!(&k.k, CK::Sprite(s) if s.border.iter().any(|b| *b > 0.0))).unwrap_or(false));
+                if mark_visual(&v) && kind(&old) != kind(&a[1]) {
+                    bump_scene(&v);
+                }
                 // The layout only reads a sprite's size (rect and pixels per unit): a swap between same-sized sprites
                 // (a blinking highlight, an item icon) cannot move anything, so it must not relayout the whole scene.
                 let size = |sp: &Value| with_comp(sp, |k| if let CK::Sprite(s) = &k.k { Some((s.rect[2], s.rect[3], s.ppu)) } else { None }).flatten();

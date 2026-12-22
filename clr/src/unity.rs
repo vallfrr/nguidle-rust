@@ -364,6 +364,28 @@ pub fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// Bumped by every change the console and wide layouts depend on (`desktop_layout::rebuild` is skipped while it holds).
+static SCENE_EPOCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+/// Bumped by every text change: it only matters to the layout when the text's height changes.
+static TEXT_EPOCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub(crate) fn bump_scene(v: &Value) {
+    SCENE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if layout_log() {
+        crate::elog!("[layout] scene {}", with_go(&go_of(v), |x| x.name.clone()).unwrap_or_default());
+    }
+}
+
+pub(crate) fn bump_text() {
+    TEXT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// (scene, hierarchy, text) change counters.
+pub(crate) fn layout_epochs() -> (u32, u32, u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (SCENE_EPOCH.load(Relaxed), HIER_EPOCH.load(Relaxed), TEXT_EPOCH.load(Relaxed))
+}
+
 pub static LAYOUT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 pub(crate) static INPUT_EPOCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -383,7 +405,7 @@ pub fn bump_layout(v: &Value) {
 }
 
 /// `NGU_LAYOUT_LOG=1`: names the nodes whose change forces a full relayout (dev aid for slow frames).
-fn layout_log() -> bool {
+pub(crate) fn layout_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("NGU_LAYOUT_LOG").is_some())
 }
@@ -403,13 +425,21 @@ pub fn mark_sel_dirty(v: &Value) {
     let go = go_of(v);
     for c in with_go(&go, |g| g.comps.clone()).unwrap_or_default() {
         if let Some(t) = with_comp(&c, |k| if let CK::Sel(s) = &k.k { Some(s.target_graphic.clone()) } else { None }).flatten() {
-            mark_dirty(if t.is_null() { &go } else { &t });
+            mark_visual(if t.is_null() { &go } else { &t });
         }
     }
 }
 
-/// Invalidates the render caches of the node and all its ancestors.
+/// Invalidates the render caches of the node and all its ancestors, and the console and wide layouts if it is shown.
 pub fn mark_dirty(v: &Value) {
+    if mark_visual(v) {
+        bump_scene(v);
+    }
+}
+
+/// `mark_dirty` for a change that moves nothing (a color, a same-sized sprite, a slider's fill). Returns whether the node
+/// is active up to its root.
+pub fn mark_visual(v: &Value) -> bool {
     if DIRTYLOG.load(std::sync::atomic::Ordering::Relaxed) {
         let g = go_of(v);
         let n = with_go(&g, |g| g.name.clone()).unwrap_or_default();
@@ -422,15 +452,16 @@ pub fn mark_dirty(v: &Value) {
             (g.transform.clone(), g.active)
         }) {
             Some(t) => t,
-            None => return,
+            None => return true,
         };
         // an inactive node is never drawn: its ancestors do not change
         if !active {
-            return;
+            return false;
         }
         let parent = with_tr(&tr, |t| t.parent.clone()).unwrap_or(Value::Null);
         cur = if parent.is_null() { Value::Null } else { go_of(&parent) };
     }
+    true
 }
 
 pub fn is_go(v: &Value) -> bool {
@@ -825,7 +856,8 @@ impl Vm {
         }
         let now = active_in_hierarchy(go);
         if self_changed {
-            mark_dirty(go);
+            mark_visual(go);
+            bump_scene(go);
             bump_layout(go);
             invalidate_input();
         }

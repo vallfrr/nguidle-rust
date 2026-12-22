@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Developer mode: `set` fills whole lists (`list[*]`, `list[3]`) and takes values from the game (`@Type.field`); `dev/complete.steps` unlocks and fills every screen.
+- Performance: the wide and console layouts are computed again only when something they read has changed, instead of on every frame. Same rectangles: the full-game script computes every skipped layout anyway and compares (`NGU_LAYOUT_CHECK=1`).
 
 ## [0.12.24] - 2026-12-17
 
