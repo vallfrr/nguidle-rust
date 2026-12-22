@@ -6,6 +6,7 @@
 - Performance: the wide and console layouts are computed again only when something they read has changed, instead of on every frame. Same rectangles: the full-game script computes every skipped layout anyway and compares (`NGU_LAYOUT_CHECK=1`).
 - Fix: the autosave and the settings are written to a temporary file, then put in place, so a crash or a power cut while writing keeps the previous ones.
 - Fix: a save that cannot be written (full or missing storage) is announced in the game's message box and log; it was silent.
+- Performance: the game's code runs about 22 % fewer processor instructions per step (field loads, arithmetic, native calls and method lookups no longer copy or release values that need neither). Saves stay identical to the byte.
 
 ## [0.12.24] - 2026-12-17
 
