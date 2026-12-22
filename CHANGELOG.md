@@ -7,6 +7,8 @@
 - Fix: the autosave and the settings are written to a temporary file, then put in place, so a crash or a power cut while writing keeps the previous ones.
 - Fix: a save that cannot be written (full or missing storage) is announced in the game's message box and log; it was silent.
 - Performance: the game's code runs about 22 % fewer processor instructions per step (field loads, arithmetic, native calls and method lookups no longer copy or release values that need neither). Saves stay identical to the byte.
+- Console mode: every tab of 4G's Sellout Shop has the page buttons either side of the title and the same title height (only the first tab had them).
+- Fix: the shop's sale stamp stays on the item it is for in the wide and console layouts, and shakes without laying the page out again.
 
 ## [0.12.24] - 2026-12-17
 
