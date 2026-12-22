@@ -1002,7 +1002,7 @@ impl DesktopLayout {
                 }
             }
             // the rows the buttons leave go away, so the title is as tall on every tab
-            if let (Some((title, _)), Some((_, ap))) = (self.named_in(page, "Title Panel"), self.named_in(page, "AP Display")) {
+            if let (Some((title, _)), Some((ap_text, ap))) = (self.named_in(page, "Title Panel"), self.named_in(page, "AP Display")) {
                 let menu = with_tr(&title, |t| t.parent.clone()).unwrap_or_default();
                 let menu_rect = self.laid(vm, &menu);
                 let (top, bottom) = vertical_bounds(px);
@@ -1014,6 +1014,8 @@ impl DesktopLayout {
                     self.slide(&n, x, [0.0, lift]);
                 }
                 self.resize_own(&title, px, vertical(px, top, bottom - top - lift));
+                // the points' line stays clear of the frame line under it
+                self.slide(&ap_text, ap, [0.0, 3.0]);
             }
             let mut names = vec![];
             for (root, rx) in page {
@@ -1062,7 +1064,12 @@ impl DesktopLayout {
             if let Some((info, _)) = self.named_in(page, "Bottom Panel").and_then(|(b, bx)| self.named(&b, bx, "Info Text")) {
                 tidy(self, &info, 5);
             }
-            let _ = (menu, mx);
+            // each digger's last line stays clear of the bottom of its box
+            let mut infos = vec![];
+            self.named_all(&menu, mx, "Info", &mut infos);
+            for (n, x) in infos {
+                self.slide(&n, x, [0.0, 4.0]);
+            }
         }
         // Info 'n Stuff: when its text page is not the first one, the shop button leaves the middle (it would cover the text)
         // and sits above Achievements, as wide as the other buttons
