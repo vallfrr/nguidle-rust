@@ -38,6 +38,8 @@ pub struct Repage {
     lists: Vec<(Value, Vec<Value>)>,
     hidden: Vec<Value>,
     added: Vec<Value>,
+    /// graphics and buttons of the added buttons, each with the one it was copied from
+    twins: Vec<(Value, Value)>,
     labels: Vec<(Value, String)>,
     moved: Vec<(Value, [f32; 2], [f32; 2])>,
 }
@@ -211,12 +213,30 @@ impl Repage {
         let at = with_tr(&transform_of(&last), |t| t.apos).unwrap_or_default();
         for k in buttons.len()..pages {
             let Some(copy) = clone_go(vm, &last) else { return };
+            let (mut from, mut to) = (vec![], vec![]);
+            collect(&last, &mut from);
+            collect(&copy, &mut to);
+            let comps = |all: &[Value]| all.iter().flat_map(|go| with_go(go, |g| g.comps.clone()).unwrap_or_default()).collect::<Vec<_>>();
+            self.twins.extend(comps(&from).into_iter().zip(comps(&to)));
             let page = k as i32;
             let steps = (page - last_n) as f32;
             with_tr(&transform_of(&copy), |t| t.apos = [at[0] + step[0] * steps, at[1] + step[1] * steps]);
             set_page_arg(&copy, page);
             self.added.push(copy.clone());
             buttons.push((page, copy));
+        }
+    }
+
+    /// The added buttons take the look the game's theme gave to the buttons they were copied from, maybe since the copy.
+    pub fn restyle(&self) {
+        for (from, to) in &self.twins {
+            let changed = with_comp(from, |a| with_comp(to, |b| match (&a.k, &mut b.k) {
+                (CK::Sel(a), CK::Sel(b)) if a.colors != b.colors => { b.colors = a.colors; true }
+                (CK::Image(a), CK::Image(b)) if a.color != b.color || !same(&a.sprite, &b.sprite) => { *b = a.clone(); true }
+                (CK::Text(a), CK::Text(b)) if a.color != b.color => { b.color = a.color; true }
+                _ => false,
+            })).flatten().unwrap_or(false);
+            if changed { mark_dirty(&go_of(to)); }
         }
     }
 
@@ -326,6 +346,7 @@ impl Repage {
         for go in self.hidden.drain(..) {
             crate::console_mode::set_hidden(&go, false);
         }
+        self.twins.clear();
         for go in self.added.drain(..) {
             with_go(&go, |g| g.active = false);
             crate::console_mode::set_hidden(&go, true);
@@ -477,4 +498,20 @@ fn copy_tree(go: &Value, parent_tr: &Value) -> Option<Value> {
         }
     }
     Some(new_go)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_added_button_follows_the_theme_of_the_one_it_was_copied_from() {
+        let button = |color: f32| native(0, Box::new(Comp { go: Value::Null, enabled: true, awoken: true, started: true, k: CK::Image(Box::new(ImageD {
+            sprite: Value::Null, color: [color; 4], typ: 1, fill_center: true, fill_method: 0, fill_amount: 1.0, fill_origin: 0,
+            clockwise: true, preserve_aspect: false, raycast: true,
+        })) }));
+        let (from, to) = (button(0.5), button(1.0));
+        Repage { twins: vec![(from, to.clone())], ..Default::default() }.restyle();
+        assert_eq!(with_comp(&to, |c| match &c.k { CK::Image(i) => i.color, _ => [0.0; 4] }), Some([0.5; 4]));
+    }
 }
