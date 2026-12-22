@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Developer mode: `set` fills whole lists (`list[*]`, `list[3]`) and takes values from the game (`@Type.field`); `dev/complete.steps` unlocks and fills every screen.
+
 ## [0.12.24] - 2026-12-17
 
 - Fix: the Yggdrasil fruit bars no longer slide from one fruit to another when Page 1, 2 or 3 is clicked; anything a click changes is shown at once (ADR 0021).

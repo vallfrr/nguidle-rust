@@ -22,7 +22,7 @@ File paths are absolute (`clr.sh` changes into `clr/`).
 | `find,<name part>` | GameObjects with tag, active flag and world rectangle |
 | `ultimate` | sets every unlock-like boolean reachable from the scene (see `dev/ultimate.steps`) |
 | `get,Type.field.field` | reads a game value (e.g. `get,Character.bossID`, `get,Character.yggdrasil.fruits[0].seconds` for a list element) |
-| `set,Type.field...,value` | writes (same type as the old value; `true/false` for booleans) |
+| `set,Type.field...,value` | writes (same type as the old value; `true/false` for booleans). `[3]` is a list element, `[*]` every element, and a value `@Type.field` is read from the game: `set,Character.adventure.itopod.perkLevel[*],@AdventureController.itopod.maxLevel[*]` |
 | `call,Type[.field].method[,args]` | calls a game method (e.g. `call,ButtonShower.updateButtons`) |
 | `open,<file>` | opens a save the way the game does (`loadintoGame`: offline progress and version updates apply), unlike `l,<file>` which only loads the data |
 | `clock,<seconds>` | sets the time the game reads (`DateTime.UtcNow`, seconds since 1970) for the rest of the run |
@@ -61,7 +61,8 @@ To find a field, read the decompiled class (`re/decomp/Assembly-CSharp/<Class>.c
 
 ## Presets (`dev/`)
 - `dev/ultimate.steps`: the "ultimate" state (everything gated by progression visible; used for `tools/screens.sh ultimate`). **Do not load saves made from it into the original game: huge `bossID` unlocks real Steam achievements.**
-- `dev/unlock.steps`: closes the tutorial, boss 150, all features unlocked (conditions of `ButtonShower.updateButtons`). Still locked: Advanced Training (array `training.attackTraining[4]`, not settable with `set`).
+- `dev/complete.steps`: from an open late save, unlocks **and fills** every screen (bosses of the three difficulties, achievements, items, perks, quirks, wishes, hacks, challenges, a full deck and bag). Same warning as above.
+- `dev/unlock.steps`: closes the tutorial, boss 150, all features unlocked (conditions of `ButtonShower.updateButtons`).
 
 ## Known limits
 - `set` does not traverse structs (values are copied).
