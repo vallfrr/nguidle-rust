@@ -175,7 +175,7 @@ fn reachable(vm: &mut Vm) -> Vec<Focusable> {
     }
     // console mode: a control that draws nothing (a locked accessory slot, a hidden click zone) is not a stop, nor is a scrollbar
     // (cross does nothing on it, the right stick scrolls)
-    let console = vm.eng.console.is_some();
+    let console = crate::console_mode::enabled(vm);
     if console {
         all.retain(|f| f.kind != "scrollbar" && shows_something(&f.go, 3));
     }
@@ -291,7 +291,7 @@ pub fn focused_label(vm: &Vm) -> Option<String> {
 
 fn choose_control(vm: &mut Vm, dir: char) -> Option<Focusable> {
     let from = current_rect(vm);
-    let page_left = vm.eng.console.is_some().then(|| vm.eng.desktop_layout.content_left());
+    let page_left = crate::console_mode::enabled(vm).then(|| vm.eng.desktop_layout.content_left());
     let find = |controls: &[Focusable], focus: &Value| {
         let next = match controls.iter().position(|f| same(&f.go, focus)) {
             Some(i) => neighbour(controls, &controls[i].rect, dir, page_left).unwrap_or(i),
@@ -531,7 +531,7 @@ pub(crate) fn lost(vm: &mut Vm) -> bool {
     let go = vm.eng.focus.clone();
     let Some((x, y)) = pointer(vm) else { return true };
     let hit = raycast(vm, [x, y]);
-    !within(&hit, &go) && !within(&go, &hit) || vm.eng.console.is_some() && !shows_something(&go, 3)
+    !within(&hit, &go) && !within(&go, &hit) || crate::console_mode::enabled(vm) && !shows_something(&go, 3)
 }
 
 /// The control nearest to a place.
