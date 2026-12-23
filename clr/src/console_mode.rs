@@ -460,7 +460,6 @@ pub struct Console {
     /// page of the adventure skills the R layer fires (0 attacks, 1 defence, 2 special)
     skill_page: u8,
     /// page of the inventory the R layer shows
-    inventory_page: i32,
     /// an item is held (picked up with cross): where it was picked up
     carrying: Option<(f32, f32)>,
     /// the selection each menu had when it was left (cursor memory)
@@ -530,7 +529,7 @@ fn menu_buttons(vm: &Vm, column: &Value) -> Vec<(Value, i32)> {
 }
 
 /// Whether the game's tutorial is running (its window is on screen).
-fn tutorial_active(vm: &mut Vm) -> bool {
+pub(crate) fn tutorial_active(vm: &mut Vm) -> bool {
     let state = crate::dev::get(vm, "Character.settings.tutorialState");
     state.rsplit('=').next().and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|n| n >= 0)
 }
@@ -739,12 +738,22 @@ impl Console {
             self.checked.1 -= 1;
             return;
         }
-        if self.checked.1 == 0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
+        if self.checked.1 == 0 && !welcome || self.hold || self.entering.is_some() || vm.dropdown_open()
             || vm.at_desktop_start() && !crate::save_slots::choosing_save(vm) {
             return;
         }
         // something changed again meanwhile: look again later
         self.checked = (shown, if self.checked.2 { 4 } else { 0 }, false);
+        if self.carrying.is_some() {
+            // an item in hand taken to a page with fewer places: over the closest one
+            if let Some(place) = vm.eng.focus_rect.filter(|_| crate::focus::lost(vm)) {
+                let places: Vec<_> = crate::focus::collect(vm).into_iter().filter(|f| crate::focus::draggable(vm, &f.go)).collect();
+                if let Some(f) = crate::focus::nearest(&places, &place) {
+                    crate::focus::select_control(vm, &f.go);
+                }
+            }
+            return;
+        }
         self.follow_panel(vm);
         let led = std::mem::take(&mut self.led);
         // a page opened from the player column (Rebirth, Spend EXP, Info 'n Stuff): the selection goes into it
@@ -1011,8 +1020,9 @@ impl Console {
                 'l' | 'r' => {
                     let pages = crate::dev::call(vm, "Character.inventoryController.curPages", &[]).rsplit("-> ").next()
                         .and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(1).clamp(1, 10);
-                    self.inventory_page = (self.inventory_page + if c == 'l' { -1 } else { 1 }).clamp(0, pages - 1);
-                    Some(if self.inventory_page == 9 { key('0') } else { key('1') + self.inventory_page })
+                    let page = crate::dev::get(vm, "Character.inventoryController.inventory[0].id").trim().parse::<i32>().unwrap_or(0) / 60;
+                    let page = (page + if c == 'l' { -1 } else { 1 }).clamp(0, pages - 1);
+                    Some(if page == 9 { key('0') } else { key('1') + page })
                 }
                 _ => None,
             },
@@ -1061,6 +1071,8 @@ impl Console {
 
     /// Applies a controller input; returns the click to perform, if any.
     pub fn input(&mut self, vm: &mut Vm, pad: Pad) -> Option<Click> {
+        /// Where an item in hand came from once its page was turned: nowhere on the screen.
+        const AWAY: (f32, f32) = (-1.0, -1.0);
         if matches!(pad, Pad::Activate | Pad::Secondary | Pad::Shortcut(_)) {
             self.acted = Some(vm.eng.time);
         }
@@ -1113,6 +1125,19 @@ impl Console {
                 _ => {}
             }
             return None;
+        }
+        let mut pad = pad;
+        if self.carrying.is_some() {
+            if matches!(pad, Pad::Shortcut('l' | 'r')) && matches!(current_menu(vm), 4 | 55) {
+                // the page turns under the item: the game must know what is held before its places change
+                if !vm.start_drag() {
+                    return None;
+                }
+                self.carrying = Some(AWAY);
+            } else if !matches!(pad, Pad::Dir(_) | Pad::Activate | Pad::Back | Pad::Scroll(..) | Pad::Info | Pad::HoldEnd) {
+                // anything else leaves the page or clicks on it: the item goes back first
+                pad = Pad::Back;
+            }
         }
         // a tutorial window is up and nothing is selected: cross goes on, circle goes back (the keyboard's arrows)
         if matches!(pad, Pad::Activate | Pad::Back) && vm.eng.focus.is_null() && tutorial_active(vm) {
@@ -1204,6 +1229,12 @@ impl Console {
             Pad::Back if self.carrying.is_some() => {
                 // circle puts the item back where it was
                 let (x, y) = self.carrying.take()?;
+                if (x, y) == AWAY {
+                    for (from, to) in [("Character.inventory.item1", "Character.inventory.item2"), ("Character.cardsController.beginDrag", "Character.cardsController.endDrag")] {
+                        let held = crate::dev::get(vm, from);
+                        crate::dev::set(vm, to, held.trim());
+                    }
+                }
                 Some(Click { x, y, button: 0, phase: Phase::Release, key: 0 })
             }
             // in a window that asks a question, circle refuses
