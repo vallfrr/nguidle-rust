@@ -1170,9 +1170,14 @@ impl DesktopLayout {
         }
         // Challenges: no line between the title and the current challenge
         if let Some((menu, mx)) = self.named_in(page, "Challenges Menu") {
-            if let Some((info, _)) = self.named(&menu, mx, "Current Challenge Info") {
+            if let Some((info, ix)) = self.named(&menu, mx, "Current Challenge Info") {
                 if let Some(key) = id(&info) {
                     self.frameless.insert(key);
+                }
+                // its fourth line (the objective) needs the room above
+                if let Some((text, tx)) = self.named(&info, ix, "Text") {
+                    let (top, bottom) = vertical_bounds(tx);
+                    self.rects.insert(id(&text).unwrap(), vertical(tx, top - 15.0, bottom - top + 15.0));
                 }
             }
             // the description stays clear of its scrollbar
