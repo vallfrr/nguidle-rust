@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Console mode: the Rebirth page shows its whole list in the Evil and Sadistic difficulties too, without scrolling, and a number too wide for its box is written a little smaller instead of being cut before its last digit.
+- Fix: numbers are written like the original in every case: at most 15 digits (7 for the short ones), halves rounded up (0.125 reads 0.13, not 0.12), nothing instead of a stray 0 where the game wants nothing. An infinite value in scientific notation no longer stops the game.
 - Fix: on the Vita, a line written to `log.txt` during play no longer holds the game when the memory card is slow (up to 6.6 s seen).
 - Fix: in console mode at the 100 % text size, the last column of the bag lay over the others and two items hung under the grid.
 - Published files carry a signed proof of where they were built (`gh attestation verify <file> --repo vallfrr/nguidle-rust`).

@@ -277,12 +277,9 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
                     let n: usize = idx.split(',').next().unwrap().trim().parse().unwrap_or(0);
                     if let Some(v) = args.get(n) {
                         let v = vm.deref(v.clone());
-                        let s = match (&v, &f) {
-                            (Value::I32(x), Some(f)) => format_number(*x as f64, true, f),
-                            (Value::I64(x), Some(f)) => format_number(*x as f64, true, f),
-                            (Value::F32(x), Some(f)) => format_number(*x as f64, false, f),
-                            (Value::F64(x), Some(f)) => format_number(*x, false, f),
-                            _ => to_string(vm, &v)?,
+                        let s = match f.as_deref().and_then(|f| format_number(&v, f)) {
+                            Some(text) => text,
+                            None => to_string(vm, &v)?,
                         };
                         out.push_str(&s);
                     }

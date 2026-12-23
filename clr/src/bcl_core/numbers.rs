@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 pub(super) fn lookup(key: &str) -> Option<NativeFn> {
     let function: NativeFn = match key {
@@ -152,9 +153,247 @@ fn mono_float_to_i32(x: f64) -> i32 {
     }
 }
 
+/// A number as the original runtime writes it: Mono's `NumberFormatter` first reduces a float to 15 significant digits
+/// (7 for a `float`), then rounds these decimal digits, halves away from zero. 0.125 gives 0.13, not 0.12, and
+/// 123,456,789,012,345,678 gives 123,456,789,012,346,000.
+struct Digits {
+    neg: bool,
+    /// ASCII; the first `len` count, without zeros at the end (none for zero). On the stack: a page writes 60 numbers a frame.
+    digits: [u8; 24],
+    len: usize,
+    /// how many of the digits are before the decimal point (negative: zeros after it)
+    point: i32,
+}
+
+impl Digits {
+    fn trim(&mut self) {
+        while self.len > 0 && self.digits[self.len - 1] == b'0' {
+            self.len -= 1;
+        }
+        if self.len == 0 {
+            (self.neg, self.point) = (false, 1);
+        }
+    }
+
+    fn float(x: f64, precision: usize) -> Digits {
+        let whole = x.abs();
+        if whole < 1e15 && whole.fract() == 0.0 {
+            let mut d = Digits::int(whole as i64);
+            d.neg = x < 0.0 && d.len > 0;
+            d.round(precision as i32);
+            return d;
+        }
+        // 17 digits first, like the original: d.dddddddddddddddde-ddd
+        let mut digits = [0; 24];
+        let mut free = &mut digits[..];
+        let _ = write!(free, "{whole:.16e}");
+        let used = 24 - free.len();
+        let exponent = std::str::from_utf8(&digits[19..used]).ok().and_then(|e| e.parse::<i32>().ok()).unwrap_or(0);
+        digits.copy_within(2..18, 1);
+        let mut d = Digits { neg: x < 0.0, digits, len: 17, point: exponent + 1 };
+        d.trim();
+        d.round(precision as i32);
+        d
+    }
+
+    fn int(i: i64) -> Digits {
+        let mut digits = [0; 24];
+        let mut free = &mut digits[..];
+        let _ = write!(free, "{}", i.unsigned_abs());
+        let len = 24 - free.len();
+        let mut d = Digits { neg: i < 0, digits, len, point: len as i32 };
+        d.trim();
+        d
+    }
+
+    /// Keeps the first `keep` digits.
+    fn round(&mut self, keep: i32) {
+        if keep >= self.len as i32 {
+            return;
+        }
+        let up = keep >= 0 && self.digits[keep as usize] >= b'5';
+        self.len = keep.max(0) as usize;
+        if up {
+            while self.len > 0 && self.digits[self.len - 1] == b'9' {
+                self.len -= 1;
+            }
+            if self.len > 0 {
+                self.digits[self.len - 1] += 1;
+            } else {
+                (self.digits[0], self.len) = (b'1', 1);
+                self.point += 1;
+            }
+        }
+        self.trim();
+    }
+
+    fn round_decimals(&mut self, decimals: usize) {
+        self.round(self.point + decimals as i32);
+    }
+
+    fn digit(&self, i: i32) -> char {
+        if (0..self.len as i32).contains(&i) { self.digits[i as usize] as char } else { '0' }
+    }
+
+    fn sign(&self) -> &'static str {
+        if self.neg { "-" } else { "" }
+    }
+
+    /// The rounded number, with at least `int_min` digits before the point and exactly `decimals` after it.
+    fn plain(&self, int_min: i32, decimals: i32, grouped: bool) -> String {
+        let mut out = String::with_capacity(32);
+        out.push_str(self.sign());
+        let whole = if self.len == 0 { 0 } else { self.point.max(0) };
+        for left in (0..whole.max(int_min)).rev() {
+            out.push(if left < whole { self.digit(whole - 1 - left) } else { '0' });
+            if grouped && left > 0 && left % 3 == 0 {
+                out.push(',');
+            }
+        }
+        if decimals > 0 {
+            out.push('.');
+            out.extend((0..decimals).map(|i| self.digit(self.point + i)));
+        }
+        out
+    }
+
+    fn decimals(&self) -> i32 {
+        (self.len as i32 - self.point).max(0)
+    }
+
+    fn fixed(mut self, decimals: usize, grouped: bool) -> String {
+        self.round_decimals(decimals);
+        self.plain(1, decimals as i32, grouped)
+    }
+
+    fn exponential(&self, decimals: usize, exponent_digits: usize) -> String {
+        let exponent = self.point - 1;
+        let dot = if decimals > 0 { "." } else { "" };
+        let rest: String = (1..=decimals as i32).map(|i| self.digit(i)).collect();
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}{}{dot}{rest}E{sign}{:0exponent_digits$}", self.sign(), self.digit(0), exponent.abs())
+    }
+
+    fn general(mut self, precision: usize) -> String {
+        self.round(precision as i32);
+        if self.point > precision as i32 || self.point <= -4 {
+            return self.exponential(self.len.saturating_sub(1), 2);
+        }
+        self.plain(1, self.decimals(), false)
+    }
+
+    /// `###,##0.##`: `0` always writes its digit, `#` only when there is one.
+    fn custom(mut self, pattern: &str) -> String {
+        let (int_pattern, frac_pattern) = pattern.split_once('.').unwrap_or((pattern, ""));
+        let places = |text: &str| text.bytes().filter(|c| matches!(c, b'0' | b'#')).count();
+        // the first `0` asks for every digit after it, the last decimal `0` for every one before it
+        let int_min = int_pattern.find('0').map_or(0, |first| places(&int_pattern[first..]));
+        let frac_min = frac_pattern.rfind('0').map_or(0, |last| places(&frac_pattern[..=last]));
+        self.round_decimals(places(frac_pattern));
+        self.plain(int_min as i32, self.decimals().max(frac_min as i32), int_pattern.contains(','))
+    }
+
+    /// Formats F, N, E and the custom ones, the same for every number.
+    fn format(self, fmt: &str) -> String {
+        match standard(fmt) {
+            Some(('F', precision)) => self.fixed(precision.unwrap_or(2), false),
+            Some(('N', precision)) => self.fixed(precision.unwrap_or(2), true),
+            Some(('E', precision)) => {
+                let (mut d, precision) = (self, precision.unwrap_or(6));
+                d.round(precision as i32 + 1);
+                d.exponential(precision, 3)
+            }
+            _ => self.custom(fmt),
+        }
+    }
+}
+
+/// A standard format: one letter and a number of digits.
+fn standard(fmt: &str) -> Option<(char, Option<usize>)> {
+    let letter = fmt.chars().next().filter(char::is_ascii_alphabetic)?;
+    let digits = &fmt[1..];
+    digits.bytes().all(|c| c.is_ascii_digit()).then(|| (letter.to_ascii_uppercase(), digits.parse().ok()))
+}
+
+/// A `double` (`precision` 15) or a `float` (7).
+pub(super) fn float_text(x: f64, precision: usize, fmt: &str) -> String {
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    let wide = |asked: usize| asked.clamp(precision, precision + 2);
+    match standard(fmt) {
+        _ if fmt.is_empty() => Digits::float(x, precision).general(precision),
+        Some(('G', asked)) => {
+            let asked = asked.filter(|p| *p > 0).unwrap_or(precision);
+            Digits::float(x, wide(asked)).general(asked)
+        }
+        Some(('E', Some(asked))) => Digits::float(x, wide(asked + 1)).format(fmt),
+        _ => Digits::float(x, precision).format(fmt),
+    }
+}
+
+pub(super) fn int_text(i: i64, fmt: &str) -> String {
+    match standard(fmt) {
+        _ if fmt.is_empty() => i.to_string(),
+        Some(('X', width)) => {
+            let text = if fmt.starts_with('x') { format!("{i:x}") } else { format!("{i:X}") };
+            format!("{:0>1$}", text, width.unwrap_or(1))
+        }
+        Some(('D', width)) => format!("{}{:02$}", if i < 0 { "-" } else { "" }, i.unsigned_abs(), width.unwrap_or(1)),
+        Some(('G', None | Some(0))) => i.to_string(),
+        Some(('G', Some(precision))) => Digits::int(i).general(precision),
+        _ => Digits::int(i).format(fmt),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{mono_float_to_i32, mono_log, mono_pow};
+    use super::{float_text, int_text, mono_float_to_i32, mono_log, mono_pow};
+
+    /// Texts written by the `NumberFormatter` of the game's own Mono library.
+    #[test]
+    fn numbers_are_written_like_the_original() {
+        let double = |x, fmt| float_text(x, 15, fmt);
+        for (x, fmt, text) in [
+            (0.125, "#0.##", "0.13"), (1.005, "#0.00", "1.01"), (-0.004, "#0.##", "0"), (-0.0, "", "0"),
+            (123_456_789_012_345_678.0, "###,##0", "123,456,789,012,346,000"), (0.0, "###,###", ""), (0.5, "###.#", ".5"),
+            (0.0001, "", "0.0001"), (0.000_012_34, "", "1.234E-05"), (1e15, "", "1E+15"), (1e14, "", "100000000000000"),
+            (999_999.5, "###,##0", "1,000,000"), (1234.5, "E3", "1.235E+003"), (0.05, "##.0#", ".05"), (-1.5, "n0", "-2"),
+        ] {
+            assert_eq!(double(x, fmt), text, "{x} {fmt}");
+        }
+        assert_eq!(float_text(f64::from(1_234_567.9_f32), 7, "###,##0.##"), "1,234,568");
+        assert_eq!(float_text(f64::from(0.1_f32), 7, ""), "0.1");
+        assert_eq!(int_text(9_007_199_254_740_993, "###,##0"), "9,007,199,254,740,993");
+        assert_eq!(int_text(-7, "00"), "-07");
+        assert_eq!((int_text(10, "x2"), int_text(10, "X2")), ("0a".into(), "0A".into()));
+    }
+
+    /// NGU_FORMAT_VECTORS: lines "type, format, value, text" written by the original library.
+    #[test]
+    #[ignore = "needs a file of texts written by the original library"]
+    fn numbers_against_a_file_of_the_original() {
+        let text = std::fs::read_to_string(std::env::var("NGU_FORMAT_VECTORS").unwrap()).unwrap();
+        let (mut wrong, mut all) = (0, 0);
+        for line in text.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            let bits: i64 = f[2].parse().unwrap();
+            let ours = match f[0] {
+                "l" => int_text(bits, f[1]),
+                "f" => float_text(f64::from_bits(bits as u64), 7, f[1]),
+                _ => float_text(f64::from_bits(bits as u64), 15, f[1]),
+            };
+            all += 1;
+            if ours != f[3] {
+                wrong += 1;
+                if wrong <= 40 { println!("{} [{}] {:e} / {bits}: original {:?}, ours {ours:?}", f[0], f[1], f64::from_bits(bits as u64), f[3]); }
+            }
+        }
+        assert_eq!(wrong, 0, "of {all}");
+    }
 
     #[test]
     fn mono_math_exceptional_values() {
