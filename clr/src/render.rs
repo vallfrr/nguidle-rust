@@ -119,7 +119,7 @@ fn read_font(file: &str) -> Option<fontdue::Font> {
 
 pub(crate) fn prepare_startup_fonts() -> Option<std::thread::JoinHandle<Vec<(String, fontdue::Font)>>> {
     std::thread::Builder::new().name("ngu-fonts".into()).stack_size(512 * 1024).spawn(|| {
-        [2487, 2490, 2491, 2492].into_iter().filter_map(|asset| {
+        [2487, 2490, 2491, 2492, 2489].into_iter().filter_map(|asset| {
             let name = format!("sharedassets0.assets_{asset}.ttf");
             let font = read_font(&name)?;
             Some((name, font))
@@ -127,7 +127,63 @@ pub(crate) fn prepare_startup_fonts() -> Option<std::thread::JoinHandle<Vec<(Str
     }).ok()
 }
 
+/// Reads the small pictures of hidden pages on a worker thread, so that opening a page does not wait for them.
+struct ReadAhead {
+    ask: std::sync::mpsc::Sender<String>,
+    asked: std::collections::HashSet<String>,
+    done: std::sync::mpsc::Receiver<(String, Tex)>,
+    ready: HashMap<String, Tex>,
+}
+
+impl ReadAhead {
+    /// Larger pictures are left to the page that shows them: they would fill the memory of a console.
+    const PIXELS: f32 = 128.0 * 128.0;
+    /// Decoded bytes read ahead in one session.
+    const BUDGET: usize = 8 << 20;
+
+    fn start() -> Option<Self> {
+        let (ask, asks) = std::sync::mpsc::channel::<String>();
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("ngu-pictures".into()).stack_size(512 * 1024).spawn(move || {
+            let mut read = 0;
+            for key in asks {
+                let Some(texture) = read_texture(&key) else { continue };
+                read += texture.px.len();
+                if send.send((key, texture)).is_err() || read > Self::BUDGET {
+                    return;
+                }
+            }
+        }).ok()?;
+        Some(Self { ask, asked: Default::default(), done, ready: HashMap::new() })
+    }
+
+    fn ask(&mut self, key: String) {
+        if !self.asked.contains(&key) {
+            let _ = self.ask.send(key.clone()); // the worker stops once its budget is spent
+            self.asked.insert(key);
+        }
+    }
+
+    fn take(&mut self, key: &str) -> Option<Tex> {
+        self.ready.extend(self.done.try_iter());
+        self.ready.remove(key)
+    }
+}
+
 pub use platform_api::Quad;
+
+/// Texture key, rectangle, border and pixels per unit of an image's sprite.
+fn sprite(im: &ImageSnap) -> Option<(String, [f32; 4], [f32; 4], f32)> {
+    let (texture, rect, border, ppu) = with_comp(&im.sprite, |k| match &k.k {
+        CK::Sprite(s) => Some((s.tex.clone(), s.rect, s.border, s.ppu)),
+        _ => None,
+    }).flatten()?;
+    let key = with_comp(&texture, |k| match &k.k {
+        CK::Texture(t) => t.key.clone(),
+        _ => String::new(),
+    }).unwrap_or_default();
+    Some((key, rect, border, ppu))
+}
 
 struct Atlas {
     px: Vec<u8>,
@@ -281,6 +337,7 @@ pub struct Renderer {
     /// Authored scrollbar components and sprites. Their current styling is read when drawing.
     console_bar: Option<ConsoleBarArt>,
     console_bar_theme: Option<i32>,
+    ahead: Option<ReadAhead>,
     drawing_overlay: bool,
     /// scroll bars to paint once the whole page is drawn (they sit in the frame line, over the page's frame pieces)
     bars: Vec<Value>,
@@ -348,6 +405,7 @@ impl Renderer {
             tooltip: None,
             console_bar: None,
             console_bar_theme: None,
+            ahead: crate::host_platform::host_tuning().loading_workers.then(ReadAhead::start).flatten(),
             drawing_overlay: false,
             bars: vec![],
             subframe_seconds: 0.0,
@@ -399,7 +457,11 @@ impl Renderer {
             return t.map(|id| (id, self.textures[id as usize - 2].clone()));
         }
         let _ = dir;
-        match read_texture(key) {
+        let ahead = self.ahead.as_mut().and_then(|ahead| {
+            ahead.asked.insert(key.to_string());
+            ahead.take(key)
+        });
+        match ahead.or_else(|| read_texture(key)) {
             Some(t) => {
                 let id = self.textures.len() as u32 + 2;
                 let t = Rc::new(t);
@@ -974,6 +1036,11 @@ impl Renderer {
         Clip { x0: mn(&xs).floor() as i32, y0: mn(&ys).floor() as i32, x1: mx(&xs).ceil() as i32, y1: mx(&ys).ceil() as i32 }
     }
 
+    fn outside(&self, x: &Xf, r: [f32; 4], clip: Clip) -> bool {
+        let b = self.rect_aabb(x, r);
+        clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || b.x1 < clip.x0 || b.x0 > clip.x1 || b.y1 < clip.y0 || b.y0 > clip.y1
+    }
+
     /// Adds a quad: local rect `r`, texture + uv in sprite pixels (v up).
     #[allow(clippy::too_many_arguments)]
     fn quad(&mut self, x: &Xf, r: [f32; 4], tex: Option<&(u32, Rc<Tex>)>, uv: [f32; 4], col: [f32; 4], clip: Clip) {
@@ -1006,22 +1073,27 @@ impl Renderer {
         self.quads.push(Quad { p, uv: tuv, col, tex: id, nearest: false, clip: [clip.x0, clip.y0, clip.x1, clip.y1] });
     }
 
+    fn tex_key(&self, key: String) -> String {
+        match &self.tex_suffix { Some(suffix) => format!("{key}{suffix}"), None => key }
+    }
+
     fn draw_image(&mut self, vm: &mut Vm, x: &Xf, im: &ImageSnap, clip: Clip, focused: bool) {
-        let dir = vm.eng.assets_dir.clone();
         let local = [-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h];
-        let sp = with_comp(&im.sprite, |k| match &k.k {
-            CK::Sprite(s) => Some((s.tex.clone(), s.rect, s.border, s.ppu)),
-            _ => None,
-        })
-        .flatten();
-        let (tex, rect, border, ppu) = match sp {
-            Some((t, r, b, p)) => {
-                let key = with_comp(&t, |k| match &k.k {
-                    CK::Texture(t) => t.key.clone(),
-                    _ => String::new(),
-                })
-                .unwrap_or_default();
-                let key = match &self.tex_suffix { Some(suffix) => format!("{key}{suffix}"), None => key };
+        if (im.color[3] <= 0.0 && !focused) || self.outside(x, local, clip) {
+            if self.ahead.is_some() {
+                if let Some((key, rect, ..)) = sprite(im) {
+                    let key = self.tex_key(key);
+                    if rect[2] * rect[3] <= ReadAhead::PIXELS && !self.tex_ids.contains_key(&key) {
+                        self.ahead.iter_mut().for_each(|ahead| ahead.ask(key.clone()));
+                    }
+                }
+            }
+            return;
+        }
+        let dir = vm.eng.assets_dir.clone();
+        let (tex, rect, border, ppu) = match sprite(im) {
+            Some((key, r, b, p)) => {
+                let key = self.tex_key(key);
                 (self.tex(&dir, &key), r, b, p)
             }
             None => (None, [0.0; 4], [0.0; 4], 100.0),
@@ -1151,6 +1223,16 @@ impl Renderer {
         if t.text.is_empty() || t.color[3] <= 0.0 || x.w <= 0.0 {
             return;
         }
+        // vertical truncation area
+        let tclip = if t.vov == 0 {
+            let c = self.rect_aabb(x, [-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h]);
+            Clip { x0: clip.x0.max(c.x0), y0: clip.y0.max(c.y0), x1: clip.x1.min(c.x1), y1: clip.y1.min(c.y1) }
+        } else {
+            clip
+        };
+        if tclip.x0 >= tclip.x1 || tclip.y0 >= tclip.y1 {
+            return;
+        }
         let key = text_key(t, x);
         let lay = match t.cached.as_ref().filter(|c| c.0 == key) {
             Some(c) => c.1.clone(),
@@ -1168,16 +1250,6 @@ impl Renderer {
                 l
             }
         };
-        // vertical truncation area
-        let tclip = if t.vov == 0 {
-            let c = self.rect_aabb(x, [-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h]);
-            Clip { x0: clip.x0.max(c.x0), y0: clip.y0.max(c.y0), x1: clip.x1.min(c.x1), y1: clip.y1.min(c.y1) }
-        } else {
-            clip
-        };
-        if tclip.x0 >= tclip.x1 || tclip.y0 >= tclip.y1 {
-            return;
-        }
         let dev_scale = self.scale * x.scale[1].abs();
         let (c, s) = rotation_axes(x.rot);
         // Truncate (Unity): a line after the first that does not fit in the rectangle is not drawn at all
