@@ -61,6 +61,49 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             println!("[reach] {lost} of {total} controls not reachable by the d-pad");
             continue;
         }
+        if p[0] == "press" {
+            // press[,from,to]: presses cross on every control of every menu (console mode). Reports the presses that land on another
+            // control, raise an exception, or leave a screen without a way out.
+            let bound = |i: usize, default: i32| p.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
+            let (mut presses, mut bad) = (0, 0);
+            for menu in bound(1, 0)..=bound(2, 57) {
+                let mut done: Vec<crate::value::Value> = vec![];
+                loop {
+                    // the walk also presses the settings that turn the mode off
+                    crate::console_mode::set_enabled(vm, true);
+                    crate::autoplay::swap_menu(vm, menu);
+                    for _ in 0..3 {
+                        crate::console_mode::sync(vm);
+                        vm.frame(1.0 / 30.0);
+                    }
+                    crate::console_mode::fit_screen(vm, 960.0, 544.0);
+                    crate::desktop_layout::rebuild(vm);
+                    let controls = crate::focus::collect(vm);
+                    let name = |f: &crate::focus::Focusable| format!("{} {}@{:.0},{:.0}", f.kind, f.label.chars().take(24).collect::<String>().replace('\n', " "), f.rect[0], f.rect[1]);
+                    // a page is often redrawn with new numbers: a control is known by its node, not its text
+                    let Some(control) = controls.into_iter().find(|f| (menu == 0 || f.rect[0] > 180.0) && !done.iter().any(|d| crate::unity::same(d, &f.go))) else { break };
+                    done.push(control.go.clone());
+                    presses += 1;
+                    let (what, raised) = (name(&control), vm.eng.exceptions);
+                    if !crate::focus::press_lands(vm, &control.go) {
+                        println!("[press] menu {menu}: {what}: the press lands elsewhere");
+                        bad += 1;
+                    }
+                    let press: Vec<String> = ["pad,a", "w,3", "pad,b", "w,3"].iter().map(|s| s.to_string()).collect();
+                    run_steps(vm, &press);
+                    if vm.eng.exceptions != raised {
+                        println!("[press] menu {menu}: {what}: exception");
+                        bad += 1;
+                    }
+                    if crate::focus::collect(vm).is_empty() {
+                        println!("[press] menu {menu}: {what}: nothing left to select");
+                        bad += 1;
+                    }
+                }
+            }
+            println!("[press] {bad} problems in {presses} presses");
+            continue;
+        }
         if p[0] == "layouttime" {
             // layouttime,<iterations>: microseconds of one desktop layout rebuild on the current screen (console mode: 960 x 544)
             let n: u32 = p.get(1).and_then(|v| v.parse().ok()).unwrap_or(50);

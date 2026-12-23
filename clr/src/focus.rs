@@ -173,9 +173,11 @@ fn reachable(vm: &mut Vm) -> Vec<Focusable> {
     if let Some(root) = crate::numpad::modal_root(vm) {
         all.retain(|f| within(&f.go, &root));
     }
-    // console mode: a control that draws nothing (a locked accessory slot, a hidden click zone) is not a stop
-    if vm.eng.console.is_some() {
-        all.retain(|f| shows_something(&f.go, 3));
+    // console mode: a control that draws nothing (a locked accessory slot, a hidden click zone) is not a stop, nor is a scrollbar
+    // (cross does nothing on it, the right stick scrolls)
+    let console = vm.eng.console.is_some();
+    if console {
+        all.retain(|f| f.kind != "scrollbar" && shows_something(&f.go, 3));
     }
     let points: Vec<_> = all.iter().map(|f| {
         let (cx, cy) = center(&f.rect);
@@ -183,7 +185,8 @@ fn reachable(vm: &mut Vm) -> Vec<Focusable> {
     }).collect();
     let hits = raycast_points(vm, &roots, &points);
     all.into_iter().zip(hits).filter_map(|(f, hit)| {
-        (!hit.is_null() && (within(&hit, &f.go) || within(&f.go, &hit))).then_some(f)
+        // console mode: a node that no pointer can touch (only what it lies on is hit) is not a stop either
+        (!hit.is_null() && (within(&hit, &f.go) || !console && within(&f.go, &hit))).then_some(f)
     }).collect()
 }
 
@@ -468,6 +471,16 @@ pub fn activation_point(vm: &mut Vm) -> Option<(f32, f32)> {
     }
     let hit = raycast(vm, [at.0, at.1]);
     (!hit.is_null() && (within(&hit, &go) || within(&go, &hit))).then_some(at)
+}
+
+/// Selects the control and tells whether a press on it reaches it, and not something drawn over it (tests).
+pub fn press_lands(vm: &mut Vm, go: &Value) -> bool {
+    select_control(vm, go);
+    let Some(at) = activation_point(vm) else { return false };
+    let hit = raycast(vm, [at.0, at.1]);
+    let click = vm.find_ev_handler(&hit, Ev::Click);
+    let down = vm.find_ev_handler(&hit, Ev::Down);
+    within(&hit, go) || same(&click, go) || same(&down, go)
 }
 
 pub fn pointer(vm: &Vm) -> Option<(f32, f32)> {
