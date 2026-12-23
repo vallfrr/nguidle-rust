@@ -134,6 +134,8 @@ struct ReadAhead {
     ask: std::sync::mpsc::Sender<(String, bool)>,
     asked: std::collections::HashSet<String>,
     shown: std::collections::HashSet<String>,
+    /// asked by the page being drawn: sent once it is drawn, else its own small pictures would wait behind a large one
+    wanted: Vec<String>,
     done: std::sync::mpsc::Receiver<(String, Option<Tex>)>,
     ready: HashMap<String, Option<Tex>>,
 }
@@ -168,7 +170,7 @@ impl ReadAhead {
                 }
             }
         }).ok()?;
-        Some(Self { ask, asked: Default::default(), shown: Default::default(), done, ready: HashMap::new() })
+        Some(Self { ask, asked: Default::default(), shown: Default::default(), wanted: vec![], done, ready: HashMap::new() })
     }
 
     fn ask(&mut self, key: String) {
@@ -186,7 +188,19 @@ impl ReadAhead {
     /// Whether a picture of the page shown is still being read.
     fn waits(&mut self, key: &str) -> bool {
         self.ready.extend(self.done.try_iter());
-        !self.ready.contains_key(key) && (!self.shown.insert(key.to_string()) || self.ask.send((key.to_string(), true)).is_ok())
+        if self.ready.contains_key(key) {
+            return false;
+        }
+        if self.shown.insert(key.to_string()) {
+            self.wanted.push(key.to_string());
+        }
+        true
+    }
+
+    fn read_wanted(&mut self) {
+        for key in self.wanted.drain(..) {
+            let _ = self.ask.send((key, true));
+        }
     }
 }
 
@@ -676,6 +690,7 @@ impl Renderer {
             self.draw_node(vm, &tooltip, x, clip, 2);
             self.drawing_overlay = false;
         }
+        self.ahead.iter_mut().for_each(ReadAhead::read_wanted);
     }
 
     /// Paint the track as part of its own scroll block, within that block's inherited clip and draw order.
@@ -1925,6 +1940,7 @@ mod tests {
         let mut ahead = ReadAhead::start().unwrap();
         ahead.ask("hidden".into());
         assert!(ahead.waits("no such picture"));
+        ahead.read_wanted();
         let start = std::time::Instant::now();
         while ahead.waits("no such picture") {
             assert!(start.elapsed().as_secs() < 10, "never answered");
