@@ -6,6 +6,7 @@
 - Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.
 - Console mode: a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button) and gives it back when it closes; circle answers "Nah". Cross did nothing there before a direction was pressed.
 - Console mode: from the first screen to the first page of a game with cross alone. The save screens open on a slot (nothing was selected there), a chosen slot leads to the button that creates, saves or loads, the story of a new game opens on PLAY, and circle closes the save screens.
+- Console mode: R + left or right turns the pages everywhere (fruits, diggers, item list, bestiary, achievements, perks, quirks, hacks, wishes), as it did in the inventory and the cards.
 - Console mode: the game is saved three seconds after the player's last press (at most every ten seconds), so a console put to sleep or a game closed right after a few actions loses none of them. The first autosave came almost a minute after the start, then every 30 seconds.
 - Fix: on the Vita, a power cut at the very moment the autosave was replaced could leave no autosave at all. The replaced file is kept aside and comes back on the next start.
 - A data archive (`ngu.pak`) whose open file was closed by a console's sleep is opened again.
