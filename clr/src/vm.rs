@@ -538,6 +538,8 @@ impl Vm {
                 // the first count (after the accessories) and the last one are kept.
                 28 if matches!(self.callstack.as_slice(), [.., refresh, part] if prog.methods[*refresh as usize].guard == 23
                     && &*prog.methods[*part as usize].name != "updateAllAccs") => Some(Value::Null),
+                // each of these parts writes the list of statistics again too: the one updateInventory writes at the end is kept
+                29 if matches!(self.callstack.as_slice(), [.., refresh, _] if prog.methods[*refresh as usize].guard == 23) => Some(Value::Null),
                 // The automatic boost and merge refresh the whole inventory after each slot they look at. Once two
                 // refreshes in a row did the same work and no item moved, the next ones change nothing; the last one,
                 // which autoBoost and autoMerge call themselves, always runs.
@@ -1048,9 +1050,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=28) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=29) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 29] = [const { std::sync::atomic::AtomicU64::new(0) }; 29];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 30] = [const { std::sync::atomic::AtomicU64::new(0) }; 30];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {

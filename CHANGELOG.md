@@ -11,7 +11,7 @@
 - The perks and quirks pages ordered by cost open as fast as the others: the game reads its sorted list entry by entry, and each read copied the whole list.
 - On the Vita, a page no longer waits for its large pictures (0.4 s for the Bestiary, 0.25 s for the Money Pit): it opens at once and they appear as soon as they are read.
 - Console mode: a page that opens is laid out once instead of twice (0.1 s less on the Vita's inventory).
-- Pages open faster (half the work): the texts of the bag's items, which only its own page shows, are no longer written again at every page change, and the bonuses of the equipment are counted three times instead of eleven. The automatic boost and merge gain as much.
+- Pages open faster (half the work): the texts of the bag's items, which only its own page shows, are no longer written again at every page change, the bonuses of the equipment are counted three times instead of eleven, and the inventory writes its statistics once instead of ten times. The automatic boost and merge gain as much.
 - Fix: with a real controller, part of the console mode's navigation rules did not apply: about 350 of 8,000 moves led elsewhere (from the page to the player column, onto a scrollbar or an invisible control). `moves` now checks the path a controller takes.
 - Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.
 - Console mode: a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button) and gives it back when it closes; circle answers "Nah". Cross did nothing there before a direction was pressed.

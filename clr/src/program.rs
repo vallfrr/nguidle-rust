@@ -315,6 +315,7 @@ impl Program {
                         "itemTooltipText" if typedef_name(&self.res, ti) == "InventoryController" => 26,
                         "updateEquipmentBonus" if typedef_name(&self.res, ti) == "AllItemListController" => 27,
                         "updateBonuses" if typedef_name(&self.res, ti) == "InventoryController" => 28,
+                        "updateDisplay" if typedef_name(&self.res, ti) == "EquipmentDisplay" => 29,
                         _ => 0,
                     },
                 });
