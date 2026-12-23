@@ -613,7 +613,7 @@ pub extern "C" fn ngu_text_request(buf: *mut c_char, cap: i32, max: *mut i32, nu
         if r.pending {
             r.pending = false;
             let b = r.text.as_bytes();
-            let n = b.len().min(cap as usize - 1);
+            let n = r.text.floor_char_boundary(cap as usize - 1);
             unsafe {
                 std::ptr::copy_nonoverlapping(b.as_ptr(), buf as *mut u8, n);
                 *buf.add(n) = 0;
