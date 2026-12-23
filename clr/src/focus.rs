@@ -450,6 +450,11 @@ pub fn neighbour(list: &[Focusable], cur: &[f32; 4], dir: char, page_left: Optio
         // touching at a corner is not facing
         let side = if side == 0.0 && !over && (if vertical { cur[2].min(r[2]) - cur[0].max(r[0]) } else { cur[3].min(r[3]) - cur[1].max(r[1]) }) < 3.0 { 1.0 } else { side };
         let near = if over { toward } else { near.max(0.0) };
+        // at the end of a row, left and right stay there rather than jump far up or down; only the player column is that far off
+        let column = page_left.is_some_and(|x| (cx < x) != (px < x));
+        if !vertical && !column && page_left.is_some() && side > near + 40.0 {
+            continue;
+        }
         let score = near + 3.0 * side + 0.25 * off;
         let slot = &mut best[if side == 0.0 { 0 } else if side <= near + 40.0 { 1 } else { 2 }];
         if slot.is_none_or(|b| score < b.0) {
@@ -668,6 +673,9 @@ mod tests {
         // up and down: the next row wins over a control straight below it but further
         let page = list(&[[200.0, 100.0, 260.0, 130.0], [270.0, 140.0, 330.0, 170.0], [200.0, 300.0, 260.0, 330.0]]);
         assert_eq!(neighbour(&page, &page[0].rect, 'd', None), Some(1));
+        // the end of a row: a control far below on the right is not "right"
+        let page = list(&[[200.0, 100.0, 260.0, 130.0], [265.0, 300.0, 325.0, 330.0]]);
+        assert_eq!([neighbour(&page, &page[0].rect, 'r', Some(170.0)), neighbour(&page, &page[0].rect, 'd', Some(170.0))], [None, Some(1)]);
     }
 
     #[test]

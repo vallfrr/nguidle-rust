@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, and the opposite direction returns to the control just left.
+- Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, stays put at the end of a row instead of jumping far up or down, and the opposite direction returns to the control just left.
 - Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.
 - Console mode: a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button) and gives it back when it closes; circle answers "Nah". Cross did nothing there before a direction was pressed.
 - Console mode: the game is saved three seconds after the player's last press (at most every ten seconds), so a console put to sleep or a game closed right after a few actions loses none of them. The first autosave came almost a minute after the start, then every 30 seconds.
