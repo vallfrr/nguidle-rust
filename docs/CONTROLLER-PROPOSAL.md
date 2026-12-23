@@ -3,7 +3,7 @@
 Windows and the current Vita preview support directional focus, confirmation,
 dropdown navigation, menu shortcuts and right-stick scrolling. The Vita also
 supports touch and wires text entry to the system keyboard. See the
-[Vita hardware audit](VITA.md#what-was-tested) for the device checks.
+[Vita hardware audit](archive/VITA-2026-11.md#what-was-tested) for the device checks.
 
 ## 1. What the game really asks for as input (measured in the code)
 
@@ -42,4 +42,4 @@ the shared layout at 960 × 544 (30:17). Small resource controls such as
 Verify the remaining button-only and touch-only actions and preserve the
 shared game rules. The Vita target is one presented image per refresh
 during play and transitions, with first visual feedback within two refreshes.
-Game logic advances at 30 Hz. See the [acceptance checklist](VITA.md#remaining-acceptance-work).
+Game logic advances at 30 Hz. See the [acceptance checklist](archive/VITA-2026-11.md#remaining-acceptance-work).
