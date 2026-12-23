@@ -1054,7 +1054,29 @@ impl DesktopLayout {
                 self.grids.push(slots);
             }
         }
-        // Rebirth: the "Your NUMBER will be" line follows the list of bonuses (one blank line), whatever its length
+        // Rebirth: the two NUMBER boxes are as tall as their two lines and the list starts under its frame, so that the
+        // longer list of the Evil and Sadistic difficulties fits as well
+        if let Some((panel, px)) = self.named_in(page, "Display Panel").filter(|(p, x)| self.named(p, *x, "Rebirth Info").is_some()) {
+            const LIFT: f32 = 16.0;
+            for name in ["Current NUMBER", "NUMBER On Rebirth"] {
+                if let Some((n, x)) = self.named_in(page, name) {
+                    let (t, b) = vertical_bounds(x);
+                    self.resize_own(&n, x, vertical(x, t, b - t - LIFT));
+                }
+            }
+            if let Some((arrow, x)) = self.named_in(page, "AttackChange") {
+                let (t, _) = vertical_bounds(x);
+                self.scale_about(&arrow, x, [center(x), t], 0.8);
+            }
+            for name in ["Rebirth Info", "Rebirth Values", "Rebirth Difference"] {
+                if let Some((n, x)) = self.named(&panel, px, name) {
+                    self.slide(&n, x, [0.0, LIFT + 18.0]);
+                }
+            }
+            let (t, b) = vertical_bounds(px);
+            self.resize_own(&panel, px, vertical(px, t - LIFT - 8.0, b - t + LIFT + 8.0));
+        }
+        // the "Your NUMBER will be" line follows the list of bonuses (one blank line), whatever its length
         if let Some((panel, px)) = self.named_in(page, "Display Panel") {
             if let (Some((info, ix)), Some((diff, dx))) = (self.named(&panel, px, "Rebirth Info"), self.named(&panel, px, "Rebirth Difference")) {
                 if let Some(real) = self.text_height(vm, &info, ix, 2) {
