@@ -452,6 +452,9 @@ pub struct Console {
     opened: i32,
     /// the home screen got its first selection (Load Autosave when there is one, else Create New Game)
     home_selected: bool,
+    /// the save screen now open (0: none), the selection it was opened from, frames before a chosen slot gives the selection to
+    /// the button that acts on it
+    slots: (u8, Value, u8),
     /// triangle toggle: the selected control's information (tooltip) is shown
     pub info: bool,
     /// page of the adventure skills the R layer fires (0 attacks, 1 defence, 2 special)
@@ -677,13 +680,49 @@ impl Console {
         }
     }
 
+    /// The save screens (new game, save, load) start on a slot: the one being played, else the first that can be chosen. A chosen
+    /// slot leads to the button that acts on it, and closing the screen returns to where it was opened from.
+    fn slot_selection(&mut self, vm: &mut Vm) {
+        let open = crate::save_slots::open_screen(vm);
+        if self.slots.0 != open {
+            let from = if self.slots.0 == 0 { vm.eng.focus.clone() } else { std::mem::take(&mut self.slots.1) };
+            if open != 0 {
+                let list = crate::focus::collect(vm);
+                let slots: Vec<_> = list.iter().filter(|f| f.label.contains("Slot ")).collect();
+                let playing = vm.eng.save_slots.active_slot().map(|i| format!("Slot {i}"));
+                let Some(f) = slots.iter().find(|f| playing.as_ref().is_some_and(|p| f.label.contains(p))).or(slots.first()) else { return };
+                crate::focus::select_control(vm, &f.go);
+            } else if !vm.at_desktop_start() {
+                // a new game opens on its story, whose only button is PLAY
+                let list = crate::focus::collect(vm);
+                match list.iter().find(|f| same(&f.go, &from) || f.label == PLAY) {
+                    Some(f) => crate::focus::select_control(vm, &f.go),
+                    None if list.is_empty() => return,
+                    None => crate::focus::clear(vm),
+                }
+            }
+            self.slots = (open, from, 0);
+        }
+        if self.slots.2 > 0 {
+            self.slots.2 -= 1;
+            if self.slots.2 == 0 {
+                if let Some(go) = crate::save_slots::primary_button(vm) {
+                    if crate::focus::collect(vm).iter().any(|f| same(&f.go, &go)) {
+                        crate::focus::select_control(vm, &go);
+                    }
+                }
+            }
+        }
+    }
+
     /// The selection always stands on something cross can press: a window that opens takes it (on its refusal when it asks a
     /// question), gives it back when it closes, and a button that disappears leaves it to its neighbour.
     fn keep_selection(&mut self, vm: &mut Vm) {
         let shown = crate::unity::INPUT_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
         self.checked.1 = self.checked.1.saturating_add(1);
         let welcome = crate::input::offline_screen_visible(vm) && vm.eng.focus.is_null();
-        if self.checked.1 < 4 || shown == self.checked.0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open() || vm.at_desktop_start() {
+        if self.checked.1 < 4 || shown == self.checked.0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
+            || vm.at_desktop_start() && !crate::save_slots::choosing_save(vm) {
             return;
         }
         self.checked = (shown, 0);
@@ -741,6 +780,7 @@ impl Console {
         self.tutorial_prompts(vm);
         self.enter_menu(vm);
         self.home_selection(vm);
+        self.slot_selection(vm);
         self.keep_selection(vm);
         self.save_after_presses(vm);
         if self.columns.is_none() {
@@ -1062,6 +1102,13 @@ impl Console {
                     return Some(Click { x, y, button: 0, phase: Phase::Press, key: 0 });
                 }
                 let press = click(vm, 0);
+                if crate::focus::focused_label(vm).is_some_and(|l| l == PLAY) {
+                    // the tutorial comes next: it goes on with cross while nothing is selected
+                    crate::focus::clear(vm);
+                }
+                if crate::save_slots::is_row(vm, &vm.eng.focus) {
+                    self.slots.2 = 3;
+                }
                 if crate::focus::focused_label(vm).is_some_and(|l| l.starts_with(WELCOME)) {
                     // the game's page comes next: start on its main control
                     crate::focus::clear(vm);
@@ -1193,6 +1240,8 @@ fn lists_to_top(vm: &mut Vm, menu: i32) {
 const STARTS: &[(i32, &str)] = &[
     (3, "Idle Mode"), (4, "Slot (1)"), (7, "Blood NUMBER"), (9, "Harvest"), (23, "Rebirth"), (39, "Toggle"), (41, "Slot (1)"), (43, "Attack/Defense"), (48, "START AN AMAZING"), (49, "Slot (1)"), (53, "Controller + Border (1)"), (55, "Pod"),
 ];
+/// The button that leaves a new game's story.
+const PLAY: &str = "PLAY";
 /// The button that leaves the Welcome Back screen.
 const WELCOME: &str = "On To The Game";
 /// What a page never starts on when it has anything else: help, ways out, page and filter buttons, toggles of the header.
