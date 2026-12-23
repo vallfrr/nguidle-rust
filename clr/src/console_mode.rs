@@ -1064,6 +1064,11 @@ impl Console {
         self.hold || self.carrying.is_some()
     }
 
+    /// Whether an item is in hand: a finger or a mouse button puts it back first.
+    pub(crate) fn carries(&self) -> bool {
+        self.carrying.is_some()
+    }
+
     /// Forgets the last move, whose opposite would go back (tests).
     pub(crate) fn forget_move(&mut self) {
         self.came = None;

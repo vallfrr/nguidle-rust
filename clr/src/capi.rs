@@ -229,6 +229,9 @@ pub extern "C" fn ngu_frame(dt: f32, x: f32, y: f32, down: i32) {
         s.vm.eng.keys_down.remove(&s.pad_key);
         s.pad_key = 0;
     }
+    if touch && !s.touch_down && s.pad_click.is_none() && s.vm.eng.console.as_ref().is_some_and(|c| c.carries()) {
+        pad_action(s, 'b' as u32); // the item in hand goes back first, the touch counts on the next frame
+    }
     if s.pad_click.is_some() || touch != s.touch_down {
         finish_tick(s);
     }
@@ -660,8 +663,8 @@ fn autoplay_input(s: &mut State, x: f32, y: f32, down: i32) -> (f32, f32, i32) {
     let Some(mut ap) = s.autoplay.take() else { return (x, y, down) };
     let mut touch = None;
     if let Some((hx, hy, n)) = ap.hold.take() {
-        touch = Some((hx, hy, 1));
-        if n > 1 {
+        touch = Some((hx, hy, (n > 0) as i32)); // the finger leaves the screen where it was
+        if n > 0 {
             ap.hold = Some((hx, hy, n - 1));
         }
     } else if !ap.done {
