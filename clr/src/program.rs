@@ -322,6 +322,16 @@ impl Program {
                         "wishEffect" if typedef_name(&self.res, ti) == "WishesController" => 32,
                         "perkEffect" if typedef_name(&self.res, ti) == "ItopodPerkController" => 32,
                         "quirkEffect" if typedef_name(&self.res, ti) == "BeastQuestPerkController" => 32,
+                        "updateNGU" | "updateText" if matches!(typedef_name(&self.res, ti).as_str(), "NGUController" | "NGUMagicController") => 33,
+                        "autoAdvanceEnergy" | "autoAdvanceMagic" if typedef_name(&self.res, ti) == "AllNGUController" => 33,
+                        "totalNGUSpeedBonus" if typedef_name(&self.res, ti) == "Character" => 35,
+                        "totalEnergyNGUBonus" | "totalMagicNGUBonus" if m.signature.parameters.is_empty() && matches!(
+                            typedef_name(&self.res, ti).as_str(), "ItopodPerkController" | "AllGoldDiggerController" | "HacksController") => 35,
+                        "totalEnergyNGUSpeed" | "totalMagicNGUSpeed" if matches!(
+                            typedef_name(&self.res, ti).as_str(), "WishesController" | "BeastQuestPerkController") => 35,
+                        "updateAdvancedTraining" if typedef_name(&self.res, ti) == "AdvancedTrainingController" => 36,
+                        "updateMenu" if typedef_name(&self.res, ti) == "ArbitraryController" => 36,
+                        "progressPerTick" if matches!(typedef_name(&self.res, ti).as_str(), "NGUController" | "NGUMagicController") => 34,
                         _ => 0,
                     },
                 });

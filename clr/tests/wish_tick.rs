@@ -522,3 +522,68 @@ fn perks_are_ordered_by_cost() {
     println!("{} perks ordered in {:?}", expected.len(), start.elapsed());
     assert!(expected.len() > 100 && numbers(&vm, "curValidUpgradesList") == expected);
 }
+
+/// Every NGU for 120 updates, its page open: levels, progress and bars, and the instructions it took.
+fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, track: i32) -> (Vec<String>, u64) {
+    let controllers: Vec<_> = vm.eng.user_comps.iter().filter_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == class).cloned()).collect();
+    let character = member(vm, &controllers[0], "character");
+    character.f.borrow_mut()[field(vm, &character, "menuID")] = Value::I32(menu);
+    let settings = member(vm, &character, "settings");
+    settings.f.borrow_mut()[field(vm, &settings, "antiFlickerBars")] = Value::I32(1);
+    settings.f.borrow_mut()[field(vm, &settings, "nguLevelTrack")] = Value::I32(track);
+    let skills = match &*member(vm, &member(vm, &character, "NGU"), list).x.borrow() {
+        Ext::List(items) => items.iter().map(object).collect::<Vec<_>>(),
+        _ => panic!("Expected the list of NGU"),
+    };
+    // from bars that fill at every update to bars that barely move
+    for (i, skill) in skills.iter().enumerate() {
+        skill.f.borrow_mut()[field(vm, skill, resource)] = Value::I64([i64::MAX / 4, 1_000_000_000_000, 1_000][i % 3]);
+        for level in ["level", "evilLevel", "sadisticLevel"] {
+            skill.f.borrow_mut()[field(vm, skill, level)] = Value::I64(1_000 * i as i64);
+        }
+    }
+    let update = vm.find_method(controllers[0].ty, "updateNGU", 1).unwrap();
+    let (start, mut seen) = (vm.steps, vec![]);
+    for _ in 0..120 {
+        for controller in &controllers {
+            tick(vm, update, controller);
+            let slider = controller.f.borrow()[field(vm, controller, "slider")].clone();
+            let bar = clr::unity::with_comp(&slider, |c| match &c.k { clr::unity::CK::Sel(s) => s.value.to_bits(), _ => panic!("Expected a bar") });
+            seen.push(format!("{bar:?}"));
+        }
+    }
+    let steps = vm.steps - start;
+    seen.extend(skills.iter().map(|skill| format!("{:?}", ["level", "evilLevel", "sadisticLevel", "progress", "evilProgress", "sadisticProgress"].map(|name| {
+        match &skill.f.borrow()[field(vm, skill, name)] {
+            Value::I64(level) => *level as u64,
+            Value::F32(progress) => progress.to_bits() as u64,
+            _ => panic!("Unexpected {name}"),
+        }
+    }))));
+    (seen, steps)
+}
+
+#[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn ngu_speed_shortcut_matches_the_interpreter() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let runs = [true, false].map(|guarded| {
+        let mut vm = late_game(&dll, &assets, &save);
+        if !guarded {
+            for method in Rc::get_mut(&mut vm.prog).unwrap().methods.iter_mut().filter(|m| matches!(m.guard, 34 | 35)) {
+                method.guard = 0;
+            }
+        }
+        (0..3).flat_map(|track| [
+            ngu_updates(&mut vm, "NGUController", "skills", "energy", 8, track),
+            ngu_updates(&mut vm, "NGUMagicController", "magicSkills", "magic", 37, track),
+        ]).collect::<Vec<_>>()
+    });
+    for (native, interpreted) in runs[0].iter().zip(&runs[1]) {
+        assert_eq!(native.0, interpreted.0);
+        println!("{} instead of {}", native.1, interpreted.1);
+        assert!(native.1 < interpreted.1);
+    }
+}
