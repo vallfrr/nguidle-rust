@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A cut or damaged data archive is refused instead of asking for the memory it claims to need, and a long text given to the console's keyboard is no longer cut in the middle of a letter.
+
 ## [0.12.25] - 2026-12-23
 
 - Fix: a card could not be cast before the game was saved and loaded again ("You need more mayo"): an array of numbers made by the game started with nulls instead of zeros.
