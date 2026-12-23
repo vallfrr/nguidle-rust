@@ -6,9 +6,9 @@ and saves are unchanged: the console mode is a presentation and input layer of t
 all OK.
 
 ## M5 (2026-11-27 and 28): what the controller does now
-The brief is `docs/M5-SPEC.md`. The Vita host, the PC window and the scripts all go through the same decoder (`clr/src/gamepad.rs`).
-Hosts: Vita and PC window call it with the raw buttons and sticks (`ngu_gamepad`); the browser still sends the older
-move / confirm / back / menu actions (see issue "web gamepad").
+The brief is `docs/M5-SPEC.md`. Every host and the scripts go through the same decoder (`clr/src/gamepad.rs`), fed with the raw buttons and sticks: `ngu_gamepad` on
+the Vita, the PC window directly, `Session::gamepad` in the browser. Cross picks up only a control whose own game script handles the
+drag (an item): a button inside a scrolling list is clicked whole.
 
 | input | action |
 |---|---|
@@ -42,8 +42,8 @@ Sellout Shop button lives in Info 'n Stuff in console mode. In a tutorial the ke
 The console scale is uniform: buttons, texts and titles keep their proportions. The view always fills the whole screen,
 whatever its aspect ratio: the page takes the room on the right, as on PC.
 
-Not done yet: inline glyphs in the long texts of
-How to play, the browser's gamepad decoding, per-menu layout by importance beyond the generic fit.
+Not done yet: glyph pictures inside the long texts of How to play (they name the buttons in words), per-menu layout by importance
+beyond the generic fit.
 
 ## Where it stood before M5 (2026-11-23)
 

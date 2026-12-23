@@ -21,7 +21,7 @@ may dip, they must stay above 40 FPS, and nobody investigates a single 40 ms men
 ### Platforms and settings
 - **R01** The console mode is the same on every platform (Vita, PC, web, later consoles). It stays a setting in the engine
   (Settings > Page 2). **On the Vita it is always on and cannot be switched off**: the Vita host removes the setting.
-- **R02** Scale buttons 100 %, 110 %, 120 % and a new **130 %** (not more). The Vita default is **120 %**.
+- **R02** Scale buttons 100 %, 110 % and **120 %** (130 % was dropped, see below). The Vita default is **120 %**.
 - **R03** The Vita touch screen stays usable together with the controller. The rear touch pad does nothing.
 - **R04** A new setting, in English, switches the **cursor memory** (R15) on or off; on by default
   (proposed name: "Remember Cursor").
@@ -36,7 +36,7 @@ may dip, they must stay above 40 FPS, and nobody investigates a single 40 ms men
   and the other shortcuts of the original). R pressed together with another button does **not** change menu; the other
   button gives the shortcut. A plain R tap changes menu. No accidental shortcut is possible.
 - **R08** Start opens **Settings**. Select opens **Info 'n Stuff**.
-- **R09** Left stick and d-pad move the selection; right stick: see R16 (free cursor) and scrolling.
+- **R09** Left stick and d-pad move the selection; the right stick scrolls.
 
 ### Screens
 - **R10** The big green **4G's Sellout Shop** button at the bottom of the menu list moves to the middle of
@@ -54,7 +54,7 @@ may dip, they must stay above 40 FPS, and nobody investigates a single 40 ms men
   slot), square equips at the right place, triangle shows information (toggle, R06), circle puts the item back.
 - **R15** **Cursor memory**: each menu remembers its last selection; the first time, the main control is selected.
   Can be switched off (R04).
-- **R16** **Free cursor**: a small cross moved with the right stick, with the same effect as the mouse on PC (hover,
+- **R16** (dropped, see below) **Free cursor**: a small cross moved with the right stick, with the same effect as the mouse on PC (hover,
   highlight in the console selection colour). Any other input, anywhere, hides it and goes back to control-by-control
   movement. Low priority: little time on it.
 
@@ -104,8 +104,8 @@ The maintainer was away; each of these is open to correction after his playtest.
   Other text fields use the host's keyboard: the maintainer chose it on 28 November 2026 (no in-game keyboard). Max, Half
   and Idle are not on the pad: the same screens show the game's own Cap, 1/2, 1/4 and Idle buttons next to the field.
 - **R12** dropped after the playtest: "+", "-" and "Cap" are ordinary stops; left / right only move the selection.
-- **R14** an item is picked up when the control has a drag handler: cross presses and holds, cross again releases on the
-  selection (merges and swaps are the game's), circle releases where it was picked up. The PC window clicks whole.
+- **R14** an item is picked up when the control's own script handles the drag (not a list or a slider around it): cross presses and holds, cross again releases on the
+  selection (merges and swaps are the game's), circle releases where it was picked up.
 - **R15** the memory is applied two frames after a menu opens, when its page has been laid out; the first time the selection
   goes to the first control of the page content (reading order). Setting "Remember Cursor" in Settings, page 2.
 - **R16** dropped after the maintainer's playtest (28 November): the free cursor was unpleasant. The right stick scrolls the
@@ -122,4 +122,4 @@ The maintainer was away; each of these is open to correction after his playtest.
   Picking up, carrying, merging (two Sticks -> level 22), equipping (square) and protecting (R + square) work on the device.
 - **Shortcuts from the wiki study:** inventory protect (R + square), boost transforms (R + up / down / L), A and D as key + click
   (the game ignores the bare key unless "Simple Inventory Shortcuts" is on); cards protect and discard.
-- **Not started:** glyphs inside long texts, the browser's gamepad (issue 82), the performance pass.
+- **Not started:** glyph pictures inside long texts (they name the buttons in words).
