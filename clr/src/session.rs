@@ -418,6 +418,19 @@ impl Session {
         }
     }
 
+    /// The item the controller holds goes back before a finger or a mouse button acts.
+    fn put_back(&mut self) {
+        if self
+            .vm
+            .eng
+            .console
+            .as_ref()
+            .is_some_and(|console| console.carries())
+        {
+            self.console_input(Pad::Back);
+        }
+    }
+
     fn pointer_in_game(&self) -> (f32, f32) {
         if self.using_focus {
             console_mode::hover_point(&self.vm).unwrap_or((-1.0, -1.0))
@@ -481,6 +494,9 @@ impl Engine for Session {
             focus::clear(&mut self.vm);
             self.using_focus = false;
         }
+        if pointer.down && !self.pointer.down {
+            self.put_back();
+        }
         if pointer.down != self.pointer.down && self.presses.len() < 128 {
             self.using_focus = false;
             self.presses.push_back(Press {
@@ -495,6 +511,9 @@ impl Engine for Session {
     }
 
     fn press(&mut self, x: f32, y: f32, button: MouseButton, down: bool) {
+        if down {
+            self.put_back();
+        }
         if self.using_focus {
             focus::clear(&mut self.vm);
         }
