@@ -464,6 +464,9 @@ fn apply_console_pad(s: &mut State, pad: crate::console_mode::Pad) {
 #[no_mangle]
 pub extern "C" fn ngu_gamepad(buttons: u32, lx: f32, ly: f32, rx: f32, ry: f32, dt: f32) -> i32 {
     let Some(s) = st() else { return 0 };
+    if s.pad_click.is_some() {
+        return 0; // the frame that ends a press: what changed meanwhile is decoded on the next one, not lost
+    }
     let before = s.vm.eng.focus.clone();
     let console = s.vm.eng.console.is_some();
     let dropdown = s.vm.dropdown_is_open();
