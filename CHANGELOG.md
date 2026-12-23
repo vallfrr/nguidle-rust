@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.31] - 2026-12-23
+
 - With hacks, augments, blood magic, wishes and NGU all at work, a late game is up to 40 % lighter.
 - A game opened after a long absence with hacks running opens up to three times faster.
 - Basic training asks less of the processor on every other page: a late game is 6 to 8 % lighter.
