@@ -1390,6 +1390,12 @@ impl DesktopLayout {
             if let Some((title, tx)) = self.named(&menu, mx, "Title Text") {
                 self.slide(&title, tx, [0.0, -4.0]);
             }
+            // the game sizes this centred text for its own narrower page: at the page's width it takes fewer lines
+            if let Some((text, tx)) = self.named(&menu, mx, "Info Text") {
+                if let Some(h) = self.text_height(vm, &text, tx, 0) {
+                    self.map_rects(&text, tx, &|r| vertical(r, vertical_bounds(r).0, h));
+                }
+            }
         }
         // the headings of the settings' columns
         if let Some((menu, mx)) = self.named_in(page, "Settings Menu") {
@@ -1711,7 +1717,7 @@ impl DesktopLayout {
             let (range, off) = native_scroll(vm, &comp);
             // what the game's content makes scrollable beyond what it really holds (blank rows) is not scrolled
             let range = range.min((full - (b - a)).max(0.0));
-            if extra + range > 0.01 {
+            if full > 0.0 && extra + range > 0.01 {
                 let added = added.get(&k).copied().unwrap_or(0.0);
                 let extra = extra + added;
                 let has_frame = framed(&go_of(&vp));
@@ -1870,9 +1876,10 @@ impl DesktopLayout {
             return;
         }
         if views.contains_key(&id(tr).unwrap_or(0)) && h > LIST_MIN {
-            let (first, full) = self.content_rows(vm, tr, x, views).unwrap_or((0.0, h));
+            // (one that shows nothing yet keeps its place, without a bar)
+            let (first, full) = self.content_rows(vm, tr, x, views).unwrap_or((0.0, if self.console_modal { h } else { 0.0 }));
             let head = if framed(&go) && !self.console_modal { (FRAME_LINE + 2.0 - first).clamp(0.0, FRAME_LINE + 2.0) } else { 0.0 };
-            let real = full.min(h);
+            let real = if full > 0.0 { full.min(h) } else { h };
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
                 eprintln!("[fit] list {} {:.0}-{:.0} real {real:.0}", with_go(&go, |g| g.name.clone()).unwrap_or_default(), top, top + h);
             }
