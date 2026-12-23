@@ -111,7 +111,7 @@ fn titan_checks_preserve_state_with_autokill_on_and_off() {
             let mut vm = late_game(&dll, &assets, &save);
             if !guarded {
                 for method in &mut Rc::get_mut(&mut vm.prog).unwrap().methods {
-                    if (4..=7).contains(&method.guard) || method.guard == 9 { method.guard = 0; }
+                    if (4..=7).contains(&method.guard) || matches!(method.guard, 9 | 30) { method.guard = 0; }
                 }
             }
             let steps = vm.steps;
@@ -315,6 +315,18 @@ fn inventory_bonus_shortcuts_match_interpreter_for_all_types() {
     assert_eq!(guards, [21, 20]);
     for is_disabled in [false, true] {
         inventory.f.borrow_mut()[disabled] = Value::bool(is_disabled);
+        for name in ["attackBonus", "defenseBonus"] {
+            let method = vm.find_method(controller.ty, name, 1).unwrap();
+            let [native, interpreted] = [31, 0].map(|guard| {
+                assert_eq!(vm.prog.methods[method as usize].guard, 31);
+                Rc::get_mut(&mut vm.prog).unwrap().methods[method as usize].guard = guard;
+                let value = vm.invoke(method, [Value::Obj(controller.clone())]).unwrap_or_else(|e| panic!("{}", vm.describe(&e)));
+                Rc::get_mut(&mut vm.prog).unwrap().methods[method as usize].guard = 31;
+                value.as_f32().to_bits()
+            });
+            assert_eq!(native, interpreted, "{name}, disabled {is_disabled}");
+            assert_eq!(f32::from_bits(native) == 0.0, is_disabled, "{name} of the saved equipment");
+        }
         for kind in 0..52 {
             let args = [Value::Obj(controller.clone()), Value::I32(kind)];
             let equipment_args = [Value::Obj(controller.clone()), Value::I32(kind), Value::Obj(weapon.clone())];

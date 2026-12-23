@@ -68,6 +68,8 @@ pub(super) struct EquipSpecFields {
     pub(super) spec_type: [(u32, usize); 3],
     pub(super) spec_cur: [(u32, usize); 3],
     pub(super) boss_required: (u32, usize),
+    /// Equipment: curAttack, curDefense
+    pub(super) stats: [(u32, usize); 2],
     /// Inventory: weapon, head, chest, legs, boots, weapon2, accs
     pub(super) parts: [(u32, usize); 7],
     pub(super) weapon2_factor: u32,
@@ -86,6 +88,7 @@ impl EquipSpecFields {
             spec_type: [f("Equipment", "spec1Type")?, f("Equipment", "spec2Type")?, f("Equipment", "spec3Type")?],
             spec_cur: [f("Equipment", "spec1Cur")?, f("Equipment", "spec2Cur")?, f("Equipment", "spec3Cur")?],
             boss_required: f("Equipment", "bossRequired")?,
+            stats: [f("Equipment", "curAttack")?, f("Equipment", "curDefense")?],
             parts: ["weapon", "head", "chest", "legs", "boots", "weapon2", "accs"].map(|n| f("Inventory", n)).into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()?,
             weapon2_factor: vm.find_method(f("InventoryController", "character")?.0, "weapon2Factor", 1)?,
         })
@@ -141,11 +144,17 @@ impl ItemTextFields {
     }
 }
 
+/// `Mathf.Min((float)effectiveBossID / (float)bossRequired, 1f)`: NaN gives 1
+fn boss_ratio(boss_id: i32, required: i32) -> f32 {
+    let ratio = boss_id as f32 / required as f32;
+    if ratio < 1.0 { ratio } else { 1.0 }
+}
+
 pub(super) struct TitanChecks {
     pub(super) scope: u32,
     pub(super) character: Rc<Obj>,
     pub(super) enabled: bool,
-    pub(super) stats: [Option<f32>; 3],
+    pub(super) stats: [Option<f32>; 4],
 }
 
 impl Vm {
@@ -160,10 +169,28 @@ impl Vm {
     /// `InventoryController.specBonus(type)`: sum over the equipped items in the IL's order (weapon, head, chest, legs, boots,
     /// weapon2 x weapon2Factor, accessories). The factor is only evaluated when weapon2 contributes (a zero term stays zero).
     pub(super) fn native_spec_bonus(&mut self, base: usize) -> Option<Value> {
+        let Value::I32(ty) = *self.slots.get(base + 1)? else { return None };
+        self.equipped_sum(base, |f, boss_id, equip| Self::item_spec(f, boss_id, ty, equip))
+    }
+
+    /// `InventoryController.attackBonus()` / `defenseBonus()`: the same sum over the attack or the defense of the items.
+    pub(super) fn native_stat_bonus(&mut self, base: usize, attack: bool) -> Option<Value> {
+        self.equipped_sum(base, |f, boss_id, equip| {
+            let Value::Obj(equip) = equip else { return None };
+            if equip.ty != f.boss_required.0 {
+                return None;
+            }
+            let fields = equip.f.try_borrow().ok()?;
+            let Value::I32(required) = fields.get(f.boss_required.1)? else { return None };
+            let Value::F32(cur) = fields.get(f.stats[usize::from(!attack)].1)? else { return None };
+            Some((cur * boss_ratio(boss_id, *required)).floor())
+        })
+    }
+
+    fn equipped_sum(&mut self, base: usize, item: impl Fn(&EquipSpecFields, i32, &Value) -> Option<f32>) -> Option<Value> {
         let f = *self.equip_spec_fields.as_ref()?;
         let [boss, settings, difficulty] = self.effective_boss_fields?;
-        let (this, ty) = (self.slots.get(base)?.clone(), self.slots.get(base + 1)?.clone());
-        let Value::I32(ty) = ty else { return None };
+        let this = self.slots.get(base)?.clone();
         let character = read_field(&this, f.character)?;
         let inv = read_field(&character, f.inventory)?;
         // The challenge, the disabled flag and the boss number are the same for every item of one call: read them once.
@@ -178,11 +205,11 @@ impl Vm {
         let Value::I32(difficulty) = read_field(&read_field(&character, settings)?, difficulty)? else { return None };
         let boss_id = boss_id.wrapping_add(301 * (i32::from(difficulty >= 1) + i32::from(difficulty >= 2)));
         let part = |i: usize| read_field(&inv, f.parts[i]);
-        let mut num = Self::item_spec(&f, boss_id, ty, &part(0)?)?;
+        let mut num = item(&f, boss_id, &part(0)?)?;
         for i in 1..5 {
-            num += Self::item_spec(&f, boss_id, ty, &part(i)?)?;
+            num += item(&f, boss_id, &part(i)?)?;
         }
-        let w2 = Self::item_spec(&f, boss_id, ty, &part(5)?)?;
+        let w2 = item(&f, boss_id, &part(5)?)?;
         let mut term = 0f32;
         if w2 != 0.0 {
             let m = f.weapon2_factor;
@@ -193,7 +220,7 @@ impl Vm {
         let Value::Obj(accs) = part(6)? else { return None };
         let Ext::List(accs) = &*accs.x.try_borrow().ok()? else { return None };
         for acc in accs.iter() {
-            num += Self::item_spec(&f, boss_id, ty, acc)?;
+            num += item(&f, boss_id, acc)?;
         }
         Some(Value::F32(num))
     }
@@ -274,8 +301,7 @@ impl Vm {
         if int(f.spec_type[0])? == 0 {
             return Some(0.0);
         }
-        let ratio = boss_id as f32 / int(f.boss_required)? as f32;
-        let ratio = if ratio < 1.0 { ratio } else { 1.0 }; // Mathf.Min(a, 1f): NaN gives 1
+        let ratio = boss_ratio(boss_id, int(f.boss_required)?);
         let mut num = 0f32;
         for i in 0..3 {
             if int(f.spec_type[i])? == ty {
@@ -320,7 +346,7 @@ impl Vm {
         let settings = read_field(&character, player_settings)?;
         let Value::I32(enabled) = read_field(&settings, setting)? else { return None };
         let Value::Obj(character) = character else { return None };
-        Some(TitanChecks { scope, character, enabled: enabled != 0, stats: [None; 3] })
+        Some(TitanChecks { scope, character, enabled: enabled != 0, stats: [None; 4] })
     }
 
     pub(super) fn is_titan_stat_eligibility(&self, base: usize) -> bool {

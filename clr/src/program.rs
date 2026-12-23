@@ -316,6 +316,9 @@ impl Program {
                         "updateEquipmentBonus" if typedef_name(&self.res, ti) == "AllItemListController" => 27,
                         "updateBonuses" if typedef_name(&self.res, ti) == "InventoryController" => 28,
                         "updateDisplay" if typedef_name(&self.res, ti) == "EquipmentDisplay" => 29,
+                        "totalAdvHPRegen" if typedef_name(&self.res, ti) == "Character" => 30,
+                        "attackBonus" | "defenseBonus" if m.signature.parameters.is_empty()
+                            && typedef_name(&self.res, ti) == "InventoryController" => 31,
                         _ => 0,
                     },
                 });
