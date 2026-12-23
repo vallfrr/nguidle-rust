@@ -166,7 +166,7 @@ pub extern "C" fn ngu_init(data_dir: *const c_char, dev_w: i32, dev_h: i32) -> i
         return 2;
     }
     crate::elog!("[ngu] scene loaded in {:?} ({} GameObjects)", t1.elapsed(), vm.eng.gos.len());
-    let fonts = crate::host_platform::host_tuning().startup_fonts_worker.then(crate::render::prepare_startup_fonts).flatten();
+    let fonts = crate::host_platform::host_tuning().loading_workers.then(crate::render::prepare_startup_fonts).flatten();
     let t2 = std::time::Instant::now();
     vm.awake_all();
     crate::elog!("[ngu] Awake in {:?}", t2.elapsed());

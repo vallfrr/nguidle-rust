@@ -13,8 +13,8 @@ pub struct HostTuning {
     pub background_autosave: bool,
     /// The save folder has no hard links and only this process writes to it.
     pub single_writer_storage: bool,
-    /// Parse the startup fonts on a worker thread while the scene loads.
-    pub startup_fonts_worker: bool,
+    /// Parse the startup fonts while the scene loads, and read the small pictures of hidden pages ahead, on worker threads.
+    pub loading_workers: bool,
     /// Measure the layout time of each frame, for the host's trace (`ngu_layout_us`).
     pub time_layout: bool,
     /// The console mode is always on and its on / off setting is not offered (consoles). Unlike the other behaviors
@@ -27,8 +27,8 @@ impl HostTuning {
     pub const BACKGROUND_AUTOSAVE: u32 = 1;
     /// See [`HostTuning::single_writer_storage`].
     pub const SINGLE_WRITER_STORAGE: u32 = 2;
-    /// See [`HostTuning::startup_fonts_worker`].
-    pub const STARTUP_FONTS_WORKER: u32 = 4;
+    /// See [`HostTuning::loading_workers`].
+    pub const LOADING_WORKERS: u32 = 4;
     /// See [`HostTuning::time_layout`].
     pub const TIME_LAYOUT: u32 = 8;
     /// See [`HostTuning::console_always`].
@@ -39,7 +39,7 @@ impl HostTuning {
         Self {
             background_autosave: bits & Self::BACKGROUND_AUTOSAVE != 0,
             single_writer_storage: bits & Self::SINGLE_WRITER_STORAGE != 0,
-            startup_fonts_worker: bits & Self::STARTUP_FONTS_WORKER != 0,
+            loading_workers: bits & Self::LOADING_WORKERS != 0,
             time_layout: bits & Self::TIME_LAYOUT != 0,
             console_always: bits & Self::CONSOLE_ALWAYS != 0,
         }
@@ -49,7 +49,7 @@ impl HostTuning {
         [
             (self.background_autosave, Self::BACKGROUND_AUTOSAVE),
             (self.single_writer_storage, Self::SINGLE_WRITER_STORAGE),
-            (self.startup_fonts_worker, Self::STARTUP_FONTS_WORKER),
+            (self.loading_workers, Self::LOADING_WORKERS),
             (self.time_layout, Self::TIME_LAYOUT),
             (self.console_always, Self::CONSOLE_ALWAYS),
         ]
