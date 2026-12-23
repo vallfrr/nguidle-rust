@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 pub(super) fn lookup(key: &str) -> Option<NativeFn> {
     let function: NativeFn = match key {
@@ -157,59 +158,70 @@ fn mono_float_to_i32(x: f64) -> i32 {
 /// 123,456,789,012,345,678 gives 123,456,789,012,346,000.
 struct Digits {
     neg: bool,
-    /// ASCII, without zeros at the end; empty for zero
-    digits: Vec<u8>,
+    /// ASCII; the first `len` count, without zeros at the end (none for zero). On the stack: a page writes 60 numbers a frame.
+    digits: [u8; 24],
+    len: usize,
     /// how many of the digits are before the decimal point (negative: zeros after it)
     point: i32,
 }
 
 impl Digits {
-    fn new(neg: bool, digits: Vec<u8>, point: i32) -> Digits {
-        let mut d = Digits { neg, digits, point };
-        d.trim();
-        d
-    }
-
     fn trim(&mut self) {
-        let zeros = self.digits.iter().rev().take_while(|c| **c == b'0').count();
-        self.digits.truncate(self.digits.len() - zeros);
-        if self.digits.is_empty() {
+        while self.len > 0 && self.digits[self.len - 1] == b'0' {
+            self.len -= 1;
+        }
+        if self.len == 0 {
             (self.neg, self.point) = (false, 1);
         }
     }
 
     fn float(x: f64, precision: usize) -> Digits {
-        let text = format!("{:.16e}", x.abs());
-        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
-        let digits = mantissa.bytes().filter(|c| *c != b'.').collect();
-        let mut d = Digits::new(x < 0.0, digits, exponent.parse().unwrap_or(0) + 1);
+        let whole = x.abs();
+        if whole < 1e15 && whole.fract() == 0.0 {
+            let mut d = Digits::int(whole as i64);
+            d.neg = x < 0.0 && d.len > 0;
+            d.round(precision as i32);
+            return d;
+        }
+        // 17 digits first, like the original: d.dddddddddddddddde-ddd
+        let mut digits = [0; 24];
+        let mut free = &mut digits[..];
+        let _ = write!(free, "{whole:.16e}");
+        let used = 24 - free.len();
+        let exponent = std::str::from_utf8(&digits[19..used]).ok().and_then(|e| e.parse::<i32>().ok()).unwrap_or(0);
+        digits.copy_within(2..18, 1);
+        let mut d = Digits { neg: x < 0.0, digits, len: 17, point: exponent + 1 };
+        d.trim();
         d.round(precision as i32);
         d
     }
 
     fn int(i: i64) -> Digits {
-        let digits = i.unsigned_abs().to_string().into_bytes();
-        let point = digits.len() as i32;
-        Digits::new(i < 0, digits, point)
+        let mut digits = [0; 24];
+        let mut free = &mut digits[..];
+        let _ = write!(free, "{}", i.unsigned_abs());
+        let len = 24 - free.len();
+        let mut d = Digits { neg: i < 0, digits, len, point: len as i32 };
+        d.trim();
+        d
     }
 
     /// Keeps the first `keep` digits.
     fn round(&mut self, keep: i32) {
-        if keep >= self.digits.len() as i32 {
+        if keep >= self.len as i32 {
             return;
         }
         let up = keep >= 0 && self.digits[keep as usize] >= b'5';
-        self.digits.truncate(keep.max(0) as usize);
+        self.len = keep.max(0) as usize;
         if up {
-            while self.digits.last() == Some(&b'9') {
-                self.digits.pop();
+            while self.len > 0 && self.digits[self.len - 1] == b'9' {
+                self.len -= 1;
             }
-            match self.digits.last_mut() {
-                Some(last) => *last += 1,
-                None => {
-                    self.digits.push(b'1');
-                    self.point += 1;
-                }
+            if self.len > 0 {
+                self.digits[self.len - 1] += 1;
+            } else {
+                (self.digits[0], self.len) = (b'1', 1);
+                self.point += 1;
             }
         }
         self.trim();
@@ -220,26 +232,38 @@ impl Digits {
     }
 
     fn digit(&self, i: i32) -> char {
-        usize::try_from(i).ok().and_then(|i| self.digits.get(i)).map_or('0', |c| *c as char)
-    }
-
-    fn integer(&self) -> String {
-        if self.point <= 0 { "0".into() } else { (0..self.point).map(|i| self.digit(i)).collect() }
-    }
-
-    fn decimals(&self, count: usize) -> String {
-        (0..count as i32).map(|i| self.digit(self.point + i)).collect()
+        if (0..self.len as i32).contains(&i) { self.digits[i as usize] as char } else { '0' }
     }
 
     fn sign(&self) -> &'static str {
         if self.neg { "-" } else { "" }
     }
 
+    /// The rounded number, with at least `int_min` digits before the point and exactly `decimals` after it.
+    fn plain(&self, int_min: i32, decimals: i32, grouped: bool) -> String {
+        let mut out = String::with_capacity(32);
+        out.push_str(self.sign());
+        let whole = if self.len == 0 { 0 } else { self.point.max(0) };
+        for left in (0..whole.max(int_min)).rev() {
+            out.push(if left < whole { self.digit(whole - 1 - left) } else { '0' });
+            if grouped && left > 0 && left % 3 == 0 {
+                out.push(',');
+            }
+        }
+        if decimals > 0 {
+            out.push('.');
+            out.extend((0..decimals).map(|i| self.digit(self.point + i)));
+        }
+        out
+    }
+
+    fn decimals(&self) -> i32 {
+        (self.len as i32 - self.point).max(0)
+    }
+
     fn fixed(mut self, decimals: usize, grouped: bool) -> String {
         self.round_decimals(decimals);
-        let integer = if grouped { group3(&self.integer()) } else { self.integer() };
-        let dot = if decimals > 0 { "." } else { "" };
-        format!("{}{integer}{dot}{}", self.sign(), self.decimals(decimals))
+        self.plain(1, decimals as i32, grouped)
     }
 
     fn exponential(&self, decimals: usize, exponent_digits: usize) -> String {
@@ -253,37 +277,20 @@ impl Digits {
     fn general(mut self, precision: usize) -> String {
         self.round(precision as i32);
         if self.point > precision as i32 || self.point <= -4 {
-            return self.exponential(self.digits.len().saturating_sub(1), 2);
+            return self.exponential(self.len.saturating_sub(1), 2);
         }
-        let decimals = (self.digits.len() as i32 - self.point).max(0) as usize;
-        self.fixed(decimals, false)
+        self.plain(1, self.decimals(), false)
     }
 
     /// `###,##0.##`: `0` always writes its digit, `#` only when there is one.
     fn custom(mut self, pattern: &str) -> String {
         let (int_pattern, frac_pattern) = pattern.split_once('.').unwrap_or((pattern, ""));
-        let places = |text: &str| text.chars().filter(|c| matches!(c, '0' | '#')).count();
+        let places = |text: &str| text.bytes().filter(|c| matches!(c, b'0' | b'#')).count();
         // the first `0` asks for every digit after it, the last decimal `0` for every one before it
         let int_min = int_pattern.find('0').map_or(0, |first| places(&int_pattern[first..]));
         let frac_min = frac_pattern.rfind('0').map_or(0, |last| places(&frac_pattern[..=last]));
-        let frac_max = places(frac_pattern);
-        self.round_decimals(frac_max);
-        let mut integer = self.integer();
-        if integer == "0" && int_min == 0 {
-            integer.clear();
-        }
-        while integer.len() < int_min {
-            integer.insert(0, '0');
-        }
-        if int_pattern.contains(',') {
-            integer = group3(&integer);
-        }
-        let mut decimals = self.decimals(frac_max);
-        while decimals.len() > frac_min && decimals.ends_with('0') {
-            decimals.pop();
-        }
-        let dot = if decimals.is_empty() { "" } else { "." };
-        format!("{}{integer}{dot}{decimals}", self.sign())
+        self.round_decimals(places(frac_pattern));
+        self.plain(int_min as i32, self.decimals().max(frac_min as i32), int_pattern.contains(','))
     }
 
     /// Formats F, N, E and the custom ones, the same for every number.
@@ -306,17 +313,6 @@ fn standard(fmt: &str) -> Option<(char, Option<usize>)> {
     let letter = fmt.chars().next().filter(char::is_ascii_alphabetic)?;
     let digits = &fmt[1..];
     digits.bytes().all(|c| c.is_ascii_digit()).then(|| (letter.to_ascii_uppercase(), digits.parse().ok()))
-}
-
-fn group3(int: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in int.chars().enumerate() {
-        if i > 0 && (int.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// A `double` (`precision` 15) or a `float` (7).
