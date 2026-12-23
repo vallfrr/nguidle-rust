@@ -4,6 +4,7 @@
 
 ## [0.12.25] - 2026-12-23
 
+- Preparing a save takes 58 % fewer instructions (43.7 to 18.3 million on a full save): arrays of bytes are kept as bytes, and field names are no longer copied for every object. The written save is the same to the byte. On the Vita this was the regular stall of every autosave.
 - Fix: in console mode, cross clicks the buttons of the lists that scroll (Basic Training, Augments, Spend EXP) at once. It took them for items to pick up: the button stayed down and every other press only released it.
 - Console mode and the full gamepad (menu list on L, shortcuts on R, information, number pad, scale) through `Session`, which the browser uses (`Session::gamepad`, `Session::view`).
 - Console mode: Adventure's skills name their button (`Parry [R + square]`) instead of a key, and the texts the game rewrites at every step keep the button (the key could stay or blink).

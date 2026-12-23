@@ -36,9 +36,7 @@ fn bytes_of(vm: &mut Vm, v: &Value) -> R<Vec<u8>> {
     crate::bcl_core::bytes_of_value(vm, v)
 }
 
-fn byte_array(vm: &mut Vm, b: &[u8]) -> Value {
-    new_array(vm, b.iter().map(|x| Value::I32(*x as i32)).collect())
-}
+use crate::bcl_core::byte_array;
 
 // ------------------------------------------------------------------ native objects
 enum Hash {
@@ -162,7 +160,7 @@ pub fn lookup(key: &str) -> Option<NativeFn> {
                 use sha2::Digest;
                 sha2::Sha256::digest(&data).to_vec()
             };
-            Ok(byte_array(vm, &out))
+            Ok(byte_array(vm, out))
         },
         "System.Security.Cryptography.RandomNumberGenerator::Create" => |vm, _a| Ok(native_obj(vm, "System.Security.Cryptography.RandomNumberGenerator", Box::new(()))),
         "System.Security.Cryptography.RandomNumberGenerator::GetNonZeroBytes" => |vm, a| {
@@ -177,7 +175,9 @@ pub fn lookup(key: &str) -> Option<NativeFn> {
                 })
                 .collect();
             if let Value::Obj(o) = &a[1] {
-                if let Ext::Arr(arr) = &mut *o.x.borrow_mut() {
+                let x = &mut *o.x.borrow_mut();
+                x.unpack();
+                if let Ext::Arr(arr) = x {
                     *arr = b;
                 }
             }
@@ -207,7 +207,7 @@ pub fn lookup(key: &str) -> Option<NativeFn> {
             let (off, len) = (a[2].as_i32() as usize, a[3].as_i32() as usize);
             let data = &all[off.min(all.len())..(off + len).min(all.len())];
             match aes_ecb(&key, data, enc) {
-                Some(o) => Ok(byte_array(vm, &o)),
+                Some(o) => Ok(byte_array(vm, o)),
                 None => vm.throw("System.Security.Cryptography.CryptographicException", "invalid encryption"),
             }
         },
@@ -220,7 +220,7 @@ pub fn lookup(key: &str) -> Option<NativeFn> {
         "System.IO.MemoryStream::ToArray" => |vm, a| {
             let this = vm.deref(a[0].clone());
             let b = with_native::<Mem, _>(&this, |m| m.buf.clone()).unwrap_or_default();
-            Ok(byte_array(vm, &b))
+            Ok(byte_array(vm, b))
         },
         "System.IO.Stream::Close" | "System.IO.Stream::Flush" | "System.IO.Stream::Dispose" | "System.IO.MemoryStream::Flush" | "System.IO.MemoryStream::Close" => |_vm, _a| Ok(Value::Null),
         "System.IO.File::Create" | "System.IO.File::Open" => |vm, _a| Ok(native_obj(vm, "System.IO.FileStream", Box::new(()))),
