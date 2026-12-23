@@ -55,8 +55,39 @@ pub(crate) fn wants(vm: &Vm, content_type: i32, text: &str) -> bool {
     if !crate::console_mode::enabled(vm) {
         return false;
     }
-    let digits = text.trim_end_matches('%');
-    content_type == 2 || content_type == 3 || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+    content_type == 2 || content_type == 3 || amount(text).is_some()
+}
+
+/// "4600000" as the game writes it: "4,600,000".
+fn grouped(digits: &str) -> String {
+    digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(",")
+}
+
+/// The whole number in a field, in digits. The game writes amounts in the player's style (`NumberOutput.suffixFormat`):
+/// "50,000", then with three decimals "4.600 Million", "4.600E+6" or "4.600E+006"; a percentage may have one ("87.5%").
+/// The separators follow the system's language. None when the text is not a number.
+fn amount(text: &str) -> Option<String> {
+    let separator = |c: char| matches!(c, '.' | ',' | '\'') || c.is_whitespace();
+    let text = text.trim();
+    if let Some(percent) = text.strip_suffix('%') {
+        let whole = percent.split(separator).next()?;
+        return (!whole.is_empty() && whole.chars().all(|c| c.is_ascii_digit())).then(|| whole.to_string());
+    }
+    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let end = text.find(|c: char| !c.is_ascii_digit() && !separator(c)).unwrap_or(text.len());
+    let digits: String = text[..end].chars().filter(char::is_ascii_digit).collect();
+    let zeros = match text[end..].to_ascii_lowercase().as_str() {
+        "" => 0,
+        "million" => 3,
+        "billion" => 6,
+        "trillion" => 9,
+        "quadrillion" => 12,
+        "quintillion" => 15,
+        power => power.strip_prefix("e+")?.parse::<usize>().ok().filter(|e| (3..=18).contains(e))? - 3,
+    };
+    Some(digits + &"0".repeat(zeros))
 }
 
 /// The pad's root object while it is open: nothing outside it can be selected.
@@ -173,7 +204,7 @@ fn place(vm: &mut Vm, pad: &NumPad) {
 
 fn refresh(pad: &NumPad) {
     let Some(entry) = &pad.open else { return };
-    let shown = if entry.text.is_empty() { "0".to_string() } else { entry.text.clone() };
+    let shown = if entry.text.is_empty() { "0".to_string() } else { grouped(&entry.text) };
     label(&pad.display, if entry.percent { format!("{shown}%") } else { shown });
     mark_dirty(&go_of_comp(&pad.display));
 }
@@ -189,7 +220,7 @@ pub(crate) fn open(vm: &mut Vm, field: &Value, text: &str, max: i32) {
     }
     let Some(mut pad) = vm.eng.numpad.take() else { return };
     let percent = text.ends_with('%');
-    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits = amount(text).unwrap_or_default();
     pad.open = Some(Entry {
         field: field.clone(),
         text: if digits == "0" { String::new() } else { digits },
@@ -318,4 +349,24 @@ pub(crate) fn input(vm: &mut Vm, pad: Pad) -> Option<crate::console_mode::Click>
         _ => {}
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{amount, grouped};
+
+    #[test]
+    fn amounts_are_read_in_every_style_of_the_game() {
+        for (text, digits) in [
+            ("0", "0"), ("500", "500"), ("50,000", "50000"), ("50\u{a0}000", "50000"), ("4.600 Million", "4600000"), ("4,600 Million", "4600000"),
+            ("9.000 Quintillion", "9000000000000000000"), ("4.600E+6", "4600000"), ("460.000E+9", "460000000000"), ("4.600E+006", "4600000"),
+            ("100%", "100"), ("87.5%", "87"),
+        ] {
+            assert_eq!(amount(text).as_deref(), Some(digits), "{text}");
+        }
+        for text in ["", "%", "Loadout 2", "2nd run", "1e", "1.000E+400"] {
+            assert_eq!(amount(text), None, "{text}");
+        }
+        assert_eq!(["7", "500", "4600000"].map(grouped), ["7", "500", "4,600,000"]);
+    }
 }

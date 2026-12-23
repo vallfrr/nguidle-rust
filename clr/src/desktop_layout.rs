@@ -1028,7 +1028,18 @@ impl DesktopLayout {
         // Inventory: the bag's 60 cells a page are 15 x 4 (one more column, one row less: the game's own paging stays);
         // equipment and bag cells shrink together if it is still too tall
         if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
-            if let Some((bag, bx)) = self.named(&menu, mx, "Inventory").and_then(|(b, x)| self.named(&b, x, "Inventory")) {
+            // the open Loadouts panel covers the bag; its background goes with its frame line, so the bag is put away
+            if let Some((panel, px)) = self.named(&menu, mx, "Loadout Panel").filter(|(_, x)| visible(*x)) {
+                // its left half (the outfit) starts under the equipment, not on the frame
+                for part in children(&panel) {
+                    if let Some(at) = self.now(&part, &px).filter(|at| center(*at) < left(px) + width(px) / 2.0 && visible(*at)) {
+                        self.slide(&part, at, [10.0, 0.0]);
+                    }
+                }
+                if let Some((bag, bx)) = self.named(&menu, mx, "Inventory") {
+                    self.banish(&bag, bx);
+                }
+            } else if let Some((bag, bx)) = self.named(&menu, mx, "Inventory").and_then(|(b, x)| self.named(&b, x, "Inventory")) {
                 self.regrid(&bag, bx, 15, [left(mx) + 20.0, left(mx) + width(mx) - 20.0]);
                 let bx = self.now(&bag, &bx).unwrap_or(bx);
                 let slots: Vec<(Value, Xf)> = children(&bag).into_iter().filter_map(|n| {
