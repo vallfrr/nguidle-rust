@@ -64,8 +64,12 @@ pub fn read(rel: &str) -> Option<Vec<u8>> {
     if let Some(p) = PAK.lock().unwrap().as_mut() {
         if let Some(&(off, size)) = p.idx.get(rel) {
             let mut buf = vec![0u8; size as usize];
-            p.f.seek(SeekFrom::Start(off)).ok()?;
-            p.f.read_exact(&mut buf).ok()?;
+            let mut fill = |f: &mut std::fs::File| f.seek(SeekFrom::Start(off)).and_then(|_| f.read_exact(&mut buf));
+            if fill(&mut p.f).is_err() {
+                // a console can close open files while it sleeps: open the archive again once
+                p.f = std::fs::File::open(format!("{}/ngu.pak", DIR.lock().unwrap())).ok()?;
+                fill(&mut p.f).ok()?;
+            }
             return Some(buf);
         }
         return None;
