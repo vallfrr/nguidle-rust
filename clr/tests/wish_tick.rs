@@ -358,3 +358,49 @@ fn enum_labels_use_member_names_through_constrained_calls() {
     assert!(label("WishesController", "difficultyString", 1).contains("EVIL DIFFICULTY WISH"));
     assert!(!label("CardsController", "getBonusName", 5).chars().all(|c| c.is_ascii_digit()));
 }
+
+/// The automatic boost and merge refresh the inventory after every slot. Leaving out the refreshes that change nothing
+/// must leave the same save, with boosts and copies of items to move as with nothing to do.
+#[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn automatic_boost_and_merge_leave_the_same_save() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let run = |guarded: bool| {
+        let mut vm = late_game(&dll, &assets, &save);
+        let component = |vm: &Vm, name: &str| vm.eng.user_comps.iter().find_map(|value| {
+            value.as_obj().filter(|obj| vm.types[obj.ty as usize].name == name).cloned()
+        }).unwrap();
+        let controller = component(&vm, "InventoryController");
+        let names = component(&vm, "ItemNameDesc");
+        let refresh = vm.find_method(controller.ty, "updateInventory", 1).unwrap();
+        if !guarded {
+            Rc::get_mut(&mut vm.prog).unwrap().methods[refresh as usize].guard = 0;
+        }
+        let loot = vm.find_method(names.ty, "makeLoot", 2).unwrap();
+        let automatic = ["autoBoost", "autoMerge"].map(|name| vm.find_method(controller.ty, name, 1).unwrap());
+        let mut states = Vec::new();
+        let start = vm.steps;
+        for round in 0..3 {
+            if round > 0 {
+                // Boosts of every kind, then two copies of some equipment.
+                for id in [1, 2, 14, 15, 27, 28, 40, 40, 41, 41] {
+                    vm.invoke(loot, vec![Value::Obj(names.clone()), Value::I32(id)])
+                        .unwrap_or_else(|error| panic!("makeLoot raised {}", vm.describe(&error)));
+                }
+            }
+            for method in automatic {
+                tick(&mut vm, method, &controller);
+                states.push(clr::autoplay::save_text(&mut vm).unwrap());
+            }
+        }
+        (states, vm.steps - start)
+    };
+    let (states, steps) = run(true);
+    let (reference, reference_steps) = run(false);
+    println!("{steps} instructions instead of {reference_steps}");
+    assert!(states == reference, "the saves differ");
+    assert!(states[1] != states[3], "nothing moved");
+    assert!(steps < reference_steps);
+}
