@@ -504,7 +504,7 @@ fn controller(vm: &mut Vm, r: &mut Report) {
         total += all;
         lost.extend(missing.into_iter().map(|m| format!("{menu}:{m}")));
     }
-    r.check("controller reach", lost.len() <= 5, format!("{} of {total} controls out of the d-pad's reach {}", lost.len(), lost.join(" ")));
+    r.check("controller reach", lost.is_empty(), format!("{} of {total} controls out of the d-pad's reach {}", lost.len(), lost.join(" ")));
     r.check("cross clicks buttons", held.is_empty(), format!("{} buttons taken for an item to carry {}", held.len(), held.join(" ")));
     r.check("controller steps without exception", vm.eng.exceptions == before, format!("{} reported", vm.eng.exceptions - before));
     steps(vm, &["menu,0"]);
