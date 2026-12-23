@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Published files carry a signed proof of where they were built (`gh attestation verify <file> --repo vallfrr/nguidle-rust`).
+
 ## [0.12.26] - 2026-12-23
 
 - Fix: every 15 or 30 minutes, the automatic boost and merge froze the game on the Vita for 1.3 to 4.4 seconds. They no longer refresh an unchanged inventory after every slot. The save is the same to the byte.
