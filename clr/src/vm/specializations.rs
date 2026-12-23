@@ -151,18 +151,21 @@ impl Vm {
 
     /// One item's share, once the challenge/disabled flags are known to be off (see `equip_spec_value`).
     pub(super) fn item_spec(f: &EquipSpecFields, boss_id: i32, ty: i32, equip: &Value) -> Option<f32> {
-        let Value::I32(first) = read_field(equip, f.spec_type[0])? else { return None };
-        if first == 0 {
+        let Value::Obj(equip) = equip else { return None };
+        if equip.ty != f.boss_required.0 {
+            return None;
+        }
+        let fields = equip.f.try_borrow().ok()?; // read in place: this runs for every item, many times a step
+        let int = |(_, slot): (u32, usize)| if let Value::I32(v) = fields.get(slot)? { Some(*v) } else { None };
+        if int(f.spec_type[0])? == 0 {
             return Some(0.0);
         }
-        let Value::I32(required) = read_field(equip, f.boss_required)? else { return None };
-        let ratio = boss_id as f32 / required as f32;
+        let ratio = boss_id as f32 / int(f.boss_required)? as f32;
         let ratio = if ratio < 1.0 { ratio } else { 1.0 }; // Mathf.Min(a, 1f): NaN gives 1
         let mut num = 0f32;
         for i in 0..3 {
-            let Value::I32(t) = read_field(equip, f.spec_type[i])? else { return None };
-            if t == ty {
-                let Value::F32(cur) = read_field(equip, f.spec_cur[i])? else { return None };
+            if int(f.spec_type[i])? == ty {
+                let Value::F32(cur) = fields.get(f.spec_cur[i].1)? else { return None };
                 num += (cur * ratio).floor();
             }
         }
@@ -180,25 +183,10 @@ impl Vm {
         if disabled != 0 {
             return Some(0.0);
         }
-        let Value::I32(first) = read_field(equip, f.spec_type[0])? else { return None };
-        if first == 0 {
-            return Some(0.0);
-        }
-        let Value::I32(required) = read_field(equip, f.boss_required)? else { return None };
         let Value::I32(mut boss_id) = read_field(character, boss)? else { return None };
         let Value::I32(difficulty) = read_field(&read_field(character, settings)?, difficulty)? else { return None };
         boss_id = boss_id.wrapping_add(301 * (i32::from(difficulty >= 1) + i32::from(difficulty >= 2)));
-        let ratio = boss_id as f32 / required as f32;
-        let ratio = if ratio < 1.0 { ratio } else { 1.0 }; // Mathf.Min(a, 1f): NaN gives 1
-        let mut num = 0f32;
-        for i in 0..3 {
-            let Value::I32(t) = read_field(equip, f.spec_type[i])? else { return None };
-            if t == ty {
-                let Value::F32(cur) = read_field(equip, f.spec_cur[i])? else { return None };
-                num += (cur * ratio).floor();
-            }
-        }
-        Some(num)
+        Self::item_spec(f, boss_id, ty, equip)
     }
 
     pub(super) fn effective_boss_id(&self, base: usize) -> Option<Value> {

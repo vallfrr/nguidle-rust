@@ -24,6 +24,7 @@
 - The game opens faster, most of all on the Vita: the scene is read without copying its text, and newly prepared data leaves out over a third of it that the engine never reads. Data prepared before still works.
 - Console mode: the card deck's third page button no longer covers the second.
 - The first picture of the game comes sooner: images outside the window are no longer read from the archive (first frame on the Vita: 2.9 s to 0.4 s); on a console, the small ones are read ahead in the background.
+- Performance: the equipment bonuses are read in place; opening a page takes about 11 % fewer processor instructions.
 
 ## [0.12.24] - 2026-12-17
 
