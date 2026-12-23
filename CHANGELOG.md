@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Basic training asks less of the processor on every other page: a late game is 6 to 8 % lighter.
+
 ## [0.12.30] - 2026-12-23
 
 - A late game is lighter on every page, by a fifth at rest and up to half with every NGU running. On the Vita, their page could fall to half of real time.

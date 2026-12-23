@@ -142,6 +142,33 @@ impl LevelEffectFields {
     }
 }
 
+/// Field slots for the native `levelUp` of the basic training (guard 38), for the attack or the defense skills.
+#[derive(Clone, Copy)]
+pub(super) struct TrainingFields {
+    character: (u32, usize),
+    id: (u32, usize),
+    menu: (u32, usize),
+    training: (u32, usize),
+    progress: (u32, usize),
+    levels: (u32, usize),
+    total: (u32, usize),
+}
+
+impl TrainingFields {
+    pub(super) fn resolve(vm: &Vm, class: &str, kind: &str, title: &str) -> Option<Self> {
+        let f = |t, n: &str| field_ref(vm, t, n);
+        Some(Self {
+            character: f(class, "character")?,
+            id: f(class, "id")?,
+            menu: f("Character", "menuID")?,
+            training: f("Character", "training")?,
+            progress: f("Training", &format!("_{kind}BarProgress"))?,
+            levels: f("Training", &format!("_{kind}Training"))?,
+            total: f("Training", &format!("_total{title}Levels"))?,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ItemTextFields {
     character: (u32, usize),
@@ -353,6 +380,41 @@ impl Vm {
     }
 
     /// `AllItemListController.updateEquipmentBonus`: counts the items found and maxed, then shows the totals with the game's code.
+    /// `levelUp` of a basic training away from its page: one level, and one more for each of three bonuses. Every skill at its
+    /// cap does it at each update. The level that unlocks the next skill is left to the game.
+    pub(super) fn training_level_up(&self, base: usize) -> Option<Value> {
+        let this = self.slots.get(base)?;
+        let ty = this.as_obj()?.ty;
+        let f = self.training_fields.as_ref()?.iter().find(|f| f.character.0 == ty)?;
+        let levels = self.level_effect_fields.as_ref()?;
+        let Value::I32(id) = read_field(this, f.id)? else { return None };
+        let slot = usize::try_from(id).ok()?;
+        let character = read_field(this, f.character)?;
+        if matches!(read_field(&character, f.menu)?, Value::I32(0)) { return None; }
+        let entry = |list: Value, index: usize| -> Option<Value> {
+            let Value::Obj(list) = list else { return None };
+            let list = list.x.try_borrow().ok()?;
+            let (Ext::List(items) | Ext::Arr(items)) = &*list else { return None };
+            items.get(index).cloned()
+        };
+        let perk = entry(read_field(&read_field(&read_field(&character, levels.perk[3])?, levels.perk[4])?, levels.perk[5])?, 15)?;
+        let quirk = entry(read_field(&read_field(&character, levels.quirk[3])?, levels.quirk[4])?, 17)?;
+        let wish = read_field(&entry(read_field(&read_field(&character, levels.wish[2])?, levels.wish[3])?, 23)?, levels.wish[4])?;
+        let (Value::I64(perk), Value::I64(quirk), Value::I32(wish)) = (perk, quirk, wish) else { return None };
+        let gained = 1 + i64::from(perk >= 1) + i64::from(quirk >= 1) + i64::from(wish >= 1);
+        let training = read_field(&character, f.training)?;
+        let (progress, trained) = (read_field(&training, f.progress)?, read_field(&training, f.levels)?);
+        let (Value::I64(level), Value::F32(_), Value::I64(total)) = (entry(trained.clone(), slot)?, entry(progress.clone(), slot)?, read_field(&training, f.total)?) else { return None };
+        if level >= i64::MAX - 8 || level + gained == (i64::from(id) + 1) * 5000 { return None; }
+        for (list, value) in [(progress, Value::F32(0.0)), (trained, Value::I64(level + gained))] {
+            let mut list = list.as_obj()?.x.borrow_mut();
+            let Ext::Arr(items) = &mut *list else { return None };
+            items[slot] = value;
+        }
+        training.as_obj()?.f.borrow_mut()[f.total.1] = Value::I64(total.wrapping_add(gained));
+        Some(Value::Null)
+    }
+
     pub(super) fn count_items(&mut self, base: usize) -> Option<Value> {
         let f = self.item_text_fields?;
         let [character, found, maxed, item_list, dropped, maxxed] = f.count;
