@@ -77,6 +77,9 @@ pub struct Vm {
     score_fields: Option<ScoreFields>,
     optimal_score: Option<(Recipe, f32)>,
     achievement_stats: Option<(u32, [Option<Value>; 6])>,
+    ngu_speed: Option<Value>,
+    /// The bonuses read by the updateNGU that just ran, with nothing else since: they are the same for the next NGU.
+    ngu_bonuses: Vec<(u32, Value)>,
     /// Instructions of the last two inventory refreshes since an automatic boost or merge started or moved an item.
     inventory_refreshes: [Option<u64>; 2],
     effective_boss_fields: Option<[(u32, usize); 3]>,
@@ -129,6 +132,8 @@ impl Vm {
             score_fields: None,
             optimal_score: None,
             achievement_stats: None,
+            ngu_speed: None,
+            ngu_bonuses: vec![],
             inventory_refreshes: [None; 2],
             effective_boss_fields: None,
             augment_cost_fields: None,
@@ -428,6 +433,9 @@ impl Vm {
             let mi = &self.prog.methods[mid as usize];
             eprintln!("[call] {}::{}", self.types[mi.owner as usize].name, mi.name);
         }
+        if !self.ngu_bonuses.is_empty() && self.callstack.is_empty() && !matches!(self.prog.methods[mid as usize].guard, 33 | 36) {
+            self.ngu_bonuses.clear();
+        }
         let base = self.slots.len();
         self.slots.extend(args);
         self.call_at(mid, base)
@@ -529,6 +537,17 @@ impl Vm {
         let prog: &Program = unsafe { &*(&*self.prog as *const Program) };
         let mi = &prog.methods[mid as usize];
         let guarded = mi.guard != 0 && !no_guard() && !guard_off(mi.guard);
+        // Asked by updateNGU, or by the updateBar it calls: both are methods of the same NGU. The bonuses (35, and the
+        // power among 12 to 17) are asked by the speed (34) itself.
+        let callers = match mi.guard {
+            12..=17 | 35 => self.callstack.split_last().filter(|(speed, _)| prog.methods[**speed as usize].guard == 34).map_or(&[][..], |(_, callers)| callers),
+            _ => self.callstack.as_slice(),
+        };
+        let ngu_update = guarded && matches!(mi.guard, 12..=17 | 34 | 35) && !guard_off(34) && match callers {
+            [.., update, bar] if &*prog.methods[*bar as usize].name == "updateBar" => prog.methods[*update as usize].name == "updateNGU",
+            [.., update] => prog.methods[*update as usize].name == "updateNGU",
+            _ => false,
+        };
         if guarded {
             let native = match mi.guard {
                 18 => self.effective_boss_id(base),
@@ -555,6 +574,19 @@ impl Vm {
                     self.inventory_refreshes = [None; 2];
                     None
                 }
+                // A bar without flicker asks for the speed of its NGU up to five times per update. Only its level changes
+                // meanwhile, and the game writes the text (updateText) each time it does.
+                33 => {
+                    self.ngu_speed = None;
+                    if mi.name.starts_with("auto") {
+                        self.ngu_bonuses.clear();
+                    }
+                    None
+                }
+                34 if ngu_update => self.ngu_speed.clone(),
+                // Nothing these bonuses read changes between two NGU updated one after the other: none depends on the levels
+                // and progress these updates raise (energyNGUBonus and magicNGUBonus do, and are left out).
+                12..=17 | 35 if ngu_update => self.ngu_bonuses.iter().find(|(bonus, _)| *bonus == mid).map(|(_, value)| value.clone()),
                 // This Update only handles the A/D shortcuts on equipped items.
                 19 if self.slots.get(base).and_then(Value::as_obj).is_some()
                     && !self.eng.keys_edge.contains(&97) && !self.eng.keys_edge.contains(&100) =>
@@ -684,6 +716,15 @@ impl Vm {
         if let (Some(stat), Ok(Value::F32(value))) = (titan_stat, &r) {
             if let Some(checks) = &mut self.titan_checks {
                 checks.stats[stat] = Some(*value);
+            }
+        }
+        if ngu_update {
+            if let Ok(value) = &r {
+                if mi.guard == 34 {
+                    self.ngu_speed = Some(value.clone());
+                } else {
+                    self.ngu_bonuses.push((mid, value.clone()));
+                }
             }
         }
         if guarded && mi.guard == 23 {
@@ -1060,9 +1101,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=32) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=36) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 33] = [const { std::sync::atomic::AtomicU64::new(0) }; 33];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 37] = [const { std::sync::atomic::AtomicU64::new(0) }; 37];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {
