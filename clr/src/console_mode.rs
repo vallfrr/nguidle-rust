@@ -473,6 +473,10 @@ pub struct Console {
     scrollbar_drag: Option<(usize, f32)>,
     /// a window took the selection ("Are you sure?", Welcome Back): the control selected before it
     under: Option<Value>,
+    /// a panel of `PANELS` is open: the button that opened it
+    panel: Option<Value>,
+    /// a button of the page led to another page: its selection is still to be chosen
+    led: bool,
     /// the last move: (control left, control reached, the direction that goes back)
     came: Option<(Value, Value, char)>,
     /// what was on screen when the selection was last checked, and the frames since
@@ -726,6 +730,8 @@ impl Console {
             return;
         }
         self.checked = (shown, 0);
+        self.follow_panel(vm);
+        let led = std::mem::take(&mut self.led);
         if vm.eng.focus.is_null() && !welcome || !crate::focus::lost(vm) {
             return;
         }
@@ -744,7 +750,28 @@ impl Console {
         if let Some(f) = window {
             self.under = Some(was);
             crate::focus::select_control(vm, &f.go);
+        } else if let Some(f) = led.then(|| main_control(vm)).flatten() {
+            crate::focus::select_control(vm, &f.go);
         } else if let Some(f) = place.and_then(|r| crate::focus::nearest(&list, &r)) {
+            crate::focus::select_control(vm, &f.go);
+        }
+    }
+
+    /// A panel that opens beside its button takes the selection, and gives it back when it closes.
+    fn follow_panel(&mut self, vm: &mut Vm) {
+        if let Some(opener) = self.panel.clone() {
+            if panel_exit(vm).is_none() {
+                self.panel = None;
+                if crate::focus::lost(vm) {
+                    crate::focus::select_control(vm, &opener);
+                }
+            }
+            return;
+        }
+        let Some(label) = crate::focus::focused_label(vm) else { return };
+        let Some((_, first)) = PANELS.iter().find(|(opener, _)| label == *opener) else { return };
+        if let Some(f) = panel_exit(vm).and_then(|_| crate::focus::collect(vm).into_iter().find(|f| f.label.starts_with(first))) {
+            self.panel = Some(vm.eng.focus.clone());
             crate::focus::select_control(vm, &f.go);
         }
     }
@@ -773,6 +800,8 @@ impl Console {
         let menu = current_menu(vm);
         if menu != self.opened {
             self.opened = menu;
+            self.panel = None;
+            self.led = self.entering.is_none();
             new_page(vm);
             lists_to_top(vm, menu);
             self.repage.restyle();
@@ -1137,6 +1166,12 @@ impl Console {
                 crate::focus::select_control(vm, &refuse.go);
                 click(vm, 0)
             }
+            // in a panel, circle closes it
+            Pad::Back if self.panel.is_some() && panel_exit(vm).is_some() => {
+                let exit = panel_exit(vm)?;
+                crate::focus::select_control(vm, &exit.go);
+                click(vm, 0)
+            }
             Pad::Back => {
                 if !vm.back_from_desktop_picker() {
                     crate::focus::clear(vm);
@@ -1253,6 +1288,10 @@ const STARTS: &[(i32, &str)] = &[
 const PLAY: &str = "PLAY";
 /// The button that leaves the Welcome Back screen.
 const WELCOME: &str = "On To The Game";
+/// The panels that open beside their button: (the button, the control they start on).
+const PANELS: &[(&str, &str)] = &[("Tag Panel", "Energy NGU Speed"), ("Bonuses Panel", "Close Panel"), ("Loadouts", "Equip Current")];
+/// The buttons that close them.
+const PANEL_EXITS: &[&str] = &["Close Panel", "Back to Inventory"];
 /// What a page never starts on when it has anything else: help, ways out, page and filter buttons, toggles of the header.
 const ASIDE: &[&str] = &["WTF do", "Back", "Quit", "Page ", "Clear Filter", "Save Diggers", "Clear Active", "Cap Saved", "Tag Panel", "Bonuses Panel", "Check", "BEAST QUIRKS"];
 
@@ -1272,6 +1311,10 @@ pub(crate) fn main_control(vm: &mut Vm) -> Option<crate::focus::Focusable> {
         }))
         .unwrap_or(0);
     (start < page.len()).then(|| page.swap_remove(start))
+}
+
+fn panel_exit(vm: &mut Vm) -> Option<crate::focus::Focusable> {
+    crate::focus::collect(vm).into_iter().find(|f| PANEL_EXITS.contains(&f.label.as_str()))
 }
 
 /// A new menu starts at its top.
