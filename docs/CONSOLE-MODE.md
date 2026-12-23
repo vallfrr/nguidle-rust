@@ -14,7 +14,7 @@ drag (an item): a button inside a scrolling list is clicked whole.
 |---|---|
 | d-pad / left stick | move the selection |
 | cross | press the selection (with no selection in a tutorial: go on); on an item, pick it up / put it down |
-| circle | back / clear the selection (in a tutorial: go back); with an item in hand: put it back where it was |
+| circle | returns from a page opened by a button, Start or Select to the one it was opened from, else presses the page's Back button, else clears the selection (in a tutorial: go back); with an item in hand: put it back where it was |
 | square | the game's right click |
 | triangle | show / hide the information of the selected controls (a toggle, stays while the selection moves) |
 | L tap / R tap | previous / next menu |
@@ -45,7 +45,7 @@ Where the selection goes (`focus::neighbour`, `console_mode::main_control`, 2026
   nearer and never leave the page for the player column; the opposite direction returns to the control just left;
 - a page opens on the control players come for (`STARTS`, else the first "+", else the first useful control in reading order);
 - a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button), circle answers "Nah", and the
-  selection goes back to the control it came from. A button that disappears leaves it to its nearest neighbour;
+  selection goes back to the control it came from. Back on a page, the selection is on the button it was left by. A button that disappears leaves it to its nearest neighbour;
 - `ngu script ... moves` lists where every direction leads on the 58 pages and `tools/pad-moves.py` judges it. On the most complete save
   the old rule sent 1,090 of 7,700 moves to a control beside the direction; now none.
 

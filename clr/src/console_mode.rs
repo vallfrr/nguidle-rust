@@ -476,11 +476,16 @@ pub struct Console {
     /// a panel of `PANELS` is open: the button that opened it
     panel: Option<Value>,
     /// a button of the page led to another page: its selection is still to be chosen
-    led: u8,
+    led: bool,
+    /// the button each page was left by, to come back to it; whether the page is being left by its Back button
+    openers: std::collections::HashMap<i32, Value>,
+    backing: bool,
+    /// (a page opened by a button, Start or Select, the page it was opened from): where circle goes
+    previous: Option<(i32, i32)>,
     /// the last move: (control left, control reached, the direction that goes back)
     came: Option<(Value, Value, char)>,
-    /// what was on screen when the selection was last checked, and the frames since
-    checked: (u32, u8),
+    /// the last change of the screen seen, the frames before the selection is checked, and whether another change came meanwhile
+    checked: (u32, u8, bool),
     /// game time of the player's last press, until it is saved
     acted: Option<f64>,
     /// the menu column and the player column (root canvases)
@@ -723,21 +728,27 @@ impl Console {
     /// question), gives it back when it closes, and a button that disappears leaves it to its neighbour.
     fn keep_selection(&mut self, vm: &mut Vm) {
         let shown = crate::unity::INPUT_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
-        self.checked.1 = self.checked.1.saturating_add(1);
+        // what has just changed is not laid out yet, and what it replaces still answers in its place: wait four frames
+        if shown != self.checked.0 {
+            self.checked = (shown, if self.checked.1 == 0 { 4 } else { self.checked.1 }, self.checked.1 > 0);
+        }
         let welcome = crate::input::offline_screen_visible(vm) && vm.eng.focus.is_null();
-        // the page a button has just opened is not laid out yet: the one it replaces still answers in its place
-        if self.led > 1 {
-            self.led -= 1;
+        if self.checked.1 > 1 {
+            self.checked.1 -= 1;
             return;
         }
-        if self.led == 0 && (self.checked.1 < 4 || shown == self.checked.0 && !welcome) || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
+        if self.checked.1 == 0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
             || vm.at_desktop_start() && !crate::save_slots::choosing_save(vm) {
             return;
         }
-        self.checked = (shown, 0);
+        // something changed again meanwhile: look again later
+        self.checked = (shown, if self.checked.2 { 4 } else { 0 }, false);
         self.follow_panel(vm);
-        let led = std::mem::take(&mut self.led) > 0;
-        if vm.eng.focus.is_null() && !welcome || !crate::focus::lost(vm) {
+        let led = std::mem::take(&mut self.led);
+        // a page opened from the player column (Rebirth, Spend EXP, Info 'n Stuff): the selection goes into it
+        let left = vm.eng.desktop_layout.content_left();
+        let outside = led && vm.eng.focus_rect.is_some_and(|r| r[2] <= left);
+        if vm.eng.focus.is_null() && !welcome || !outside && !crate::focus::lost(vm) {
             return;
         }
         let (was, place) = (vm.eng.focus.clone(), vm.eng.focus_rect);
@@ -755,7 +766,12 @@ impl Console {
         if let Some(f) = window {
             self.under = Some(was);
             crate::focus::select_control(vm, &f.go);
-        } else if let Some(f) = led.then(|| main_control(vm)).flatten() {
+        } else if let Some(f) = led.then(|| {
+            // back on a page: on the button it was left by
+            let menu = current_menu(vm);
+            let opener = self.openers.remove(&menu).and_then(|go| list.iter().find(|f| same(&f.go, &go)).cloned());
+            opener.or_else(|| main_control(vm))
+        }).flatten() {
             crate::focus::select_control(vm, &f.go);
         } else if let Some(f) = place.and_then(|r| crate::focus::nearest(&list, &r)) {
             crate::focus::select_control(vm, &f.go);
@@ -774,8 +790,13 @@ impl Console {
             return;
         }
         let Some(label) = crate::focus::focused_label(vm) else { return };
-        let Some((_, first)) = PANELS.iter().find(|(opener, _)| label == *opener) else { return };
-        if let Some(f) = panel_exit(vm).and_then(|_| crate::focus::collect(vm).into_iter().find(|f| f.label.starts_with(first))) {
+        let Some((_, first)) = PANELS.iter().find(|(opener, _)| label.starts_with(opener)) else { return };
+        if let Some(f) = panel_exit(vm).and_then(|_| {
+            let left = vm.eng.desktop_layout.content_left();
+            let mut list: Vec<_> = crate::focus::collect(vm).into_iter().filter(|f| f.rect[0] >= left).collect();
+            list.sort_by(|a, b| (a.rect[0] + a.rect[1]).total_cmp(&(b.rect[0] + b.rect[1])));
+            list.into_iter().find(|f| if first.is_empty() { f.label.is_empty() } else { f.label.starts_with(first) })
+        }) {
             self.panel = Some(vm.eng.focus.clone());
             crate::focus::select_control(vm, &f.go);
         }
@@ -804,9 +825,16 @@ impl Console {
     pub fn apply(&mut self, vm: &mut Vm) {
         let menu = current_menu(vm);
         if menu != self.opened {
+            if !std::mem::take(&mut self.backing) {
+                self.openers.remove(&menu);
+                if self.entering.is_none() && !vm.eng.focus.is_null() {
+                    self.openers.insert(self.opened, vm.eng.focus.clone());
+                    self.previous = Some((menu, self.opened));
+                }
+            }
             self.opened = menu;
             self.panel = None;
-            self.led = if self.entering.is_none() { 4 } else { 0 };
+            self.led = self.entering.is_none();
             new_page(vm);
             lists_to_top(vm, menu);
             self.repage.restyle();
@@ -1150,6 +1178,7 @@ impl Console {
                     return Some(Click { x, y, button: 0, phase: Phase::Press, key: 0 });
                 }
                 let press = click(vm, 0);
+                self.backing = crate::focus::focused_label(vm).is_some_and(|l| goes_back(&l));
                 if crate::focus::focused_label(vm).is_some_and(|l| l == PLAY) {
                     // the tutorial comes next: it goes on with cross while nothing is selected
                     crate::focus::clear(vm);
@@ -1183,7 +1212,21 @@ impl Console {
                 click(vm, 0)
             }
             Pad::Back => {
-                if !vm.back_from_desktop_picker() {
+                if vm.back_from_desktop_picker() {
+                    return None;
+                }
+                // a page opened by a button, Start or Select: circle returns to the one it was opened from (all a Back button of
+                // the game does is open a page, always the same); otherwise it presses the page's Back button
+                let (left, menu) = (vm.eng.desktop_layout.content_left(), current_menu(vm));
+                if let Some((_, from)) = self.previous.take().filter(|(page, _)| *page == menu && !vm.at_desktop_start()) {
+                    self.backing = true;
+                    crate::autoplay::swap_menu(vm, from);
+                    new_page(vm);
+                } else if let Some(back) = crate::focus::collect(vm).into_iter().find(|f| f.rect[0] >= left && goes_back(&f.label)) {
+                    self.backing = true;
+                    crate::focus::select_control(vm, &back.go);
+                    return click(vm, 0);
+                } else {
                     crate::focus::clear(vm);
                 }
                 None
@@ -1214,9 +1257,14 @@ impl Console {
                 None
             }
             Pad::Settings | Pad::InfoStuff if !vm.at_desktop_start() && !vm.eng.desktop_layout.console_modal => {
+                let (from, to) = (current_menu(vm), if pad == Pad::Settings { SETTINGS_MENU } else { INFO_MENU });
+                if from != to {
+                    self.openers.insert(from, vm.eng.focus.clone());
+                    self.previous = Some((to, from));
+                }
                 self.leaving_menu(vm);
                 crate::save_slots::close_for_console_navigation(vm);
-                crate::autoplay::swap_menu(vm, if pad == Pad::Settings { SETTINGS_MENU } else { INFO_MENU });
+                crate::autoplay::swap_menu(vm, to);
                 crate::focus::clear(vm);
                 new_page(vm);
                 None
@@ -1292,16 +1340,21 @@ fn lists_to_top(vm: &mut Vm, menu: i32) {
 /// Where a page starts when its first useful control in reading order is not the one players come for: menu number, label or
 /// node name.
 const STARTS: &[(i32, &str)] = &[
-    (3, "Idle Mode"), (4, "Slot (1)"), (7, "Blood NUMBER"), (9, "Harvest"), (23, "Rebirth"), (39, "Toggle"), (41, "Slot (1)"), (43, "Attack/Defense"), (48, "START AN AMAZING"), (49, "Slot (1)"), (53, "Controller + Border (1)"), (55, "Pod"),
+    (3, "Idle Mode"), (4, "Slot (1)"), (7, "Blood NUMBER"), (9, "Harvest"), (23, "Rebirth"), (24, "Slot (1)"), (30, "Slot (1)"), (39, "Toggle"), (41, "Slot (1)"), (43, "Attack/Defense"), (48, "START AN AMAZING"), (49, "Slot (1)"), (53, "Controller + Border (1)"), (55, "Pod"),
 ];
 /// The button that leaves a new game's story.
 const PLAY: &str = "PLAY";
 /// The button that leaves the Welcome Back screen.
 const WELCOME: &str = "On To The Game";
-/// The panels that open beside their button: (the button, the control they start on).
-const PANELS: &[(&str, &str)] = &[("Tag Panel", "Energy NGU Speed"), ("Bonuses Panel", "Close Panel"), ("Loadouts", "Equip Current")];
+/// The panels that open beside or over their button: (the button, the control they start on, "" for their first slot).
+const PANELS: &[(&str, &str)] = &[("Tag Panel", "Energy NGU Speed"), ("Bonuses Panel", "Close Panel"), ("Loadouts", "Equip Current"), ("Item Daycare", ""), ("MacGuffin", "")];
 /// The buttons that close them.
-const PANEL_EXITS: &[&str] = &["Close Panel", "Back to Inventory"];
+const PANEL_EXITS: &[&str] = &["Close Panel", "Back to Inventory", "Back"];
+/// The label of a page's way out: "Back", "Back to Adventure", "BACK".
+fn goes_back(label: &str) -> bool {
+    label.trim_start_matches("<b>").get(..4).is_some_and(|start| start.eq_ignore_ascii_case("back"))
+}
+
 /// What a page never starts on when it has anything else: help, ways out, page and filter buttons, toggles of the header.
 const ASIDE: &[&str] = &["WTF do", "Back", "Quit", "Page ", "Clear Filter", "Save Diggers", "Clear Active", "Cap Saved", "Tag Panel", "Bonuses Panel", "Check", "BEAST QUIRKS"];
 
@@ -1317,14 +1370,16 @@ pub(crate) fn main_control(vm: &mut Vm) -> Option<crate::focus::Focusable> {
         .or_else(|| page.iter().position(|f| f.label == "+"))
         .or_else(|| page.iter().position(|f| {
             let label = f.label.trim_start_matches("<b>").trim_start();
-            !ASIDE.iter().any(|text| label.len() >= text.len() && label.is_char_boundary(text.len()) && label[..text.len()].eq_ignore_ascii_case(text))
+            // the page buttons drawn for the console keep the game's own text ("1-84")
+            !with_go(&f.go, |g| g.name.starts_with("Page ")).unwrap_or(false) && !ASIDE.iter().any(|text| label.len() >= text.len() && label.is_char_boundary(text.len()) && label[..text.len()].eq_ignore_ascii_case(text))
         }))
         .unwrap_or(0);
     (start < page.len()).then(|| page.swap_remove(start))
 }
 
 fn panel_exit(vm: &mut Vm) -> Option<crate::focus::Focusable> {
-    crate::focus::collect(vm).into_iter().find(|f| PANEL_EXITS.contains(&f.label.as_str()))
+    let left = vm.eng.desktop_layout.content_left();
+    crate::focus::collect(vm).into_iter().find(|f| f.rect[0] >= left && PANEL_EXITS.contains(&f.label.as_str()))
 }
 
 /// A new menu starts at its top.

@@ -455,6 +455,12 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     pad(vm, Pad::Next);
     pad(vm, Pad::Prev);
     r.check("cursor memory", crate::focus::focused_label(vm) == mark && mark.is_some(), format!("{mark:?} after a round trip through the next menu"));
+    // a page opened by a button: circle goes back, and the selection is on that button again
+    steps(vm, &["menu,26", "sel,Achievements", "pad,a"]);
+    let inside = menu_now(vm);
+    steps(vm, &["pad,b"]);
+    let back = (menu_now(vm), crate::focus::focused_label(vm));
+    r.check("circle goes back", inside == 30 && back.0 == 26 && back.1.as_deref() == Some("Achievements"), format!("menu {inside}, then {back:?}"));
     // the right stick scrolls the page (no selection needed): the first menu with something that scrolls at 120 %
     // (a list of the game's moves by itself first, the console's own pan covers the rest)
     let panned = |vm: &Vm| vm.eng.desktop_layout.pans.values().sum::<f32>()
