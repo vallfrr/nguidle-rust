@@ -433,7 +433,7 @@ impl Vm {
             let mi = &self.prog.methods[mid as usize];
             eprintln!("[call] {}::{}", self.types[mi.owner as usize].name, mi.name);
         }
-        if !self.ngu_bonuses.is_empty() && self.callstack.is_empty() && !matches!(self.prog.methods[mid as usize].guard, 33 | 36) {
+        if !self.ngu_bonuses.is_empty() && self.callstack.is_empty() && !matches!(self.prog.methods[mid as usize].guard, 33 | 36 | 37) {
             self.ngu_bonuses.clear();
         }
         let base = self.slots.len();
@@ -532,22 +532,31 @@ impl Vm {
         }
     }
 
+    /// Whether the method about to run (guard 34: the speed of an NGU; 35 or 12 to 17: a bonus or a total) is asked by an
+    /// update that may read the value found before.
+    fn shares_values(&self, guard: u8) -> bool {
+        let method = |id: &u32| &self.prog.methods[*id as usize];
+        // updateNGU, or the updateBar it calls: both are methods of the same NGU
+        let ngu = |callers: &[u32]| match callers {
+            [.., update, bar] if method(bar).name == "updateBar" => method(update).name == "updateNGU",
+            [.., update] => method(update).name == "updateNGU",
+            _ => false,
+        };
+        match self.callstack.split_last() {
+            _ if guard_off(34) => false,
+            _ if guard == 34 => ngu(&self.callstack),
+            Some((speed, callers)) if method(speed).guard == 34 => ngu(callers),
+            // the energy, magic or resource 3 bar, or the text it writes
+            _ => matches!(self.callstack.len(), 1 | 2) && self.callstack.iter().all(|id| method(id).guard == 37),
+        }
+    }
+
     pub fn call_at(&mut self, mid: u32, base: usize) -> R<Value> {
         // the program and the code live as long as the VM: no Rc clone
         let prog: &Program = unsafe { &*(&*self.prog as *const Program) };
         let mi = &prog.methods[mid as usize];
         let guarded = mi.guard != 0 && !no_guard() && !guard_off(mi.guard);
-        // Asked by updateNGU, or by the updateBar it calls: both are methods of the same NGU. The bonuses (35, and the
-        // power among 12 to 17) are asked by the speed (34) itself.
-        let callers = match mi.guard {
-            12..=17 | 35 => self.callstack.split_last().filter(|(speed, _)| prog.methods[**speed as usize].guard == 34).map_or(&[][..], |(_, callers)| callers),
-            _ => self.callstack.as_slice(),
-        };
-        let ngu_update = guarded && matches!(mi.guard, 12..=17 | 34 | 35) && !guard_off(34) && match callers {
-            [.., update, bar] if &*prog.methods[*bar as usize].name == "updateBar" => prog.methods[*update as usize].name == "updateNGU",
-            [.., update] => prog.methods[*update as usize].name == "updateNGU",
-            _ => false,
-        };
+        let shared = guarded && matches!(mi.guard, 12..=17 | 34 | 35) && self.shares_values(mi.guard);
         if guarded {
             let native = match mi.guard {
                 18 => self.effective_boss_id(base),
@@ -580,13 +589,18 @@ impl Vm {
                     self.ngu_speed = None;
                     if mi.name.starts_with("auto") {
                         self.ngu_bonuses.clear();
+                    } else if mi.name == "updateNGU" {
+                        // the levels of one kind of NGU count in the bonus of the other kind
+                        let changed = if self.types[mi.owner as usize].name == "NGUController" { "magicNGUBonus" } else { "energyNGUBonus" };
+                        self.ngu_bonuses.retain(|(bonus, _)| prog.methods[*bonus as usize].name != changed);
                     }
                     None
                 }
-                34 if ngu_update => self.ngu_speed.clone(),
+                34 if shared => self.ngu_speed.clone(),
                 // Nothing these bonuses read changes between two NGU updated one after the other: none depends on the levels
-                // and progress these updates raise (energyNGUBonus and magicNGUBonus do, and are left out).
-                12..=17 | 35 if ngu_update => self.ngu_bonuses.iter().find(|(bonus, _)| *bonus == mid).map(|(_, value)| value.clone()),
+                // and progress these updates raise (energyNGUBonus and magicNGUBonus do: see 33), nor on the energy, magic
+                // and resource 3 that their bars (37) hand out.
+                12..=17 | 35 if shared => self.ngu_bonuses.iter().find(|(bonus, _)| *bonus == mid).map(|(_, value)| value.clone()),
                 // This Update only handles the A/D shortcuts on equipped items.
                 19 if self.slots.get(base).and_then(Value::as_obj).is_some()
                     && !self.eng.keys_edge.contains(&97) && !self.eng.keys_edge.contains(&100) =>
@@ -718,7 +732,7 @@ impl Vm {
                 checks.stats[stat] = Some(*value);
             }
         }
-        if ngu_update {
+        if shared {
             if let Ok(value) = &r {
                 if mi.guard == 34 {
                     self.ngu_speed = Some(value.clone());
@@ -1101,9 +1115,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=36) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=37) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 37] = [const { std::sync::atomic::AtomicU64::new(0) }; 37];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 38] = [const { std::sync::atomic::AtomicU64::new(0) }; 38];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {

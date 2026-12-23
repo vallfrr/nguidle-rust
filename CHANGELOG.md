@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- A game with every NGU running is up to a third lighter on every page. On the Vita, their page could fall to half of real time.
+- A late game is lighter on every page, by a fifth at rest and up to half with every NGU running. On the Vita, their page could fall to half of real time.
 - Save Game and Load Game open faster when several slots are used: a save is decoded again only when its file changed.
 
 ## [0.12.29] - 2026-12-23
