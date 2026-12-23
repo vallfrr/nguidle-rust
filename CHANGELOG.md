@@ -6,6 +6,7 @@
 
 - Fix: in console mode, cross clicks the buttons of the lists that scroll (Basic Training, Augments, Spend EXP) at once. It took them for items to pick up: the button stayed down and every other press only released it.
 - Console mode and the full gamepad (menu list on L, shortcuts on R, information, number pad, scale) through `Session`, which the browser uses (`Session::gamepad`, `Session::view`).
+- Console mode: Adventure's skills name their button (`Parry [R + square]`) instead of a key, and the texts the game rewrites at every step keep the button (the key could stay or blink).
 - Console mode: the selection no longer stops on scrollbars (the right stick scrolls) and on three zones that nothing can press. Every control of the 58 menus is reached with the d-pad and answers cross (new developer command `press`).
 - Fix: with a gamepad in the PC window, an item picked up with cross can be put down on another one, and the shortcuts on R keep their Shift or Ctrl.
 - `serde_json` 1.0.157: fixes three published vulnerabilities (RUSTSEC-2026-0649, 0650 and 0659).

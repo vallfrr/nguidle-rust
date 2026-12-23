@@ -506,6 +506,7 @@ impl Renderer {
     // ---------------------------------------------------------------- quad production
     /// Reflow the scene before hit-testing a resized view.
     pub fn prepare_layout(&mut self, vm: &mut Vm) {
+        crate::console_mode::key_texts(vm);
         self.run_layout(vm);
         crate::desktop_layout::rebuild(vm);
         crate::save_slots::reflow(vm);
