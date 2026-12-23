@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Console mode: the Rebirth page shows its whole list in the Evil and Sadistic difficulties too, without scrolling, and a number too wide for its box is written a little smaller instead of being cut before its last digit.
 - Fix: on the Vita, a line written to `log.txt` during play no longer holds the game when the memory card is slow (up to 6.6 s seen).
 - Fix: in console mode at the 100 % text size, the last column of the bag lay over the others and two items hung under the grid.
 - Published files carry a signed proof of where they were built (`gh attestation verify <file> --repo vallfrr/nguidle-rust`).

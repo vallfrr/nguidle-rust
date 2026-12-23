@@ -876,7 +876,9 @@ impl Renderer {
                     }
                     let tidy = vm.eng.desktop_layout.tidy_mode(tr);
                     tidy_text(&mut t.text, tidy);
-                    if vm.eng.desktop_layout.fits_text(tr) {
+                    let fits = vm.eng.desktop_layout.fits_text(tr);
+                    t.whole_words = vm.eng.desktop_layout.console && (fits || !t.best_fit);
+                    if fits {
                         t.best_fit = true;
                         t.min_size = (t.size * 3 / 4).max(1);
                         t.max_size = t.size;
@@ -1309,8 +1311,10 @@ impl Renderer {
             _ => return None,
         };
         let base_size = size;
+        let broken = std::cell::Cell::new(false);
         let layout = |size_scale: f32, lines_out: &mut Vec<Vec<(usize, f32)>>, lh: &mut f32| {
             lines_out.clear();
+            broken.set(false);
             let mut cur: Vec<(usize, f32)> = vec![];
             let mut cur_w = 0f32;
             let mut last_space: Option<usize> = None;
@@ -1334,6 +1338,7 @@ impl Renderer {
                         cur_w = cur.iter().map(|c| c.1).sum();
                         last_space = None;
                     } else {
+                        broken.set(true);
                         lines_out.push(std::mem::take(&mut cur));
                         cur_w = 0.0;
                     }
@@ -1359,7 +1364,7 @@ impl Renderer {
             while s >= t.min_size as f32 {
                 let k = s / t.size.max(1) as f32;
                 layout(k, &mut lines, &mut line_h);
-                if lines.len() as f32 * line_h <= rh + 0.01 && lines.iter().all(|l| l.iter().map(|c| c.1).sum::<f32>() <= rw + 0.01) {
+                if !(t.whole_words && broken.get()) && lines.len() as f32 * line_h <= rh + 0.01 && lines.iter().all(|l| l.iter().map(|c| c.1).sum::<f32>() <= rw + 0.01) {
                     size = s;
                     found = true;
                     break;
@@ -1370,6 +1375,17 @@ impl Renderer {
                 size = t.min_size as f32;
                 let k = size / t.size.max(1) as f32;
                 layout(k, &mut lines, &mut line_h);
+            }
+        } else if t.whole_words && broken.get() {
+            for s in (t.size * 3 / 4..t.size).rev() {
+                layout(s as f32 / t.size as f32, &mut lines, &mut line_h);
+                if !broken.get() {
+                    size = s as f32;
+                    break;
+                }
+            }
+            if broken.get() {
+                layout(1.0, &mut lines, &mut line_h);
             }
         }
         let k = size / t.size.max(1) as f32;
@@ -1478,7 +1494,7 @@ fn text_key(t: &TextSnap, x: &Xf) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = crate::vm::FxHasher::default();
     t.text.hash(&mut h);
-    (t.size, t.style, t.best_fit, t.min_size, t.max_size, t.align, t.rich, t.hov, t.vov).hash(&mut h);
+    (t.size, t.style, t.best_fit, t.whole_words, t.min_size, t.max_size, t.align, t.rich, t.hov, t.vov).hash(&mut h);
     t.line_spacing.to_bits().hash(&mut h);
     for c in t.color {
         c.to_bits().hash(&mut h);
@@ -1564,6 +1580,8 @@ struct TextSnap {
     size: i32,
     style: i32,
     best_fit: bool,
+    /// console mode: a word wider than its box makes the text smaller (down to 3/4) instead of breaking
+    whole_words: bool,
     min_size: i32,
     max_size: i32,
     align: i32,
@@ -1576,7 +1594,7 @@ struct TextSnap {
 }
 impl TextSnap {
     fn from(t: &TextD) -> TextSnap {
-        TextSnap { text: t.text.clone(), font: t.font.clone(), size: t.size, style: t.style, best_fit: t.best_fit, min_size: t.min_size, max_size: t.max_size, align: t.align, rich: t.rich, hov: t.hov, vov: t.vov, line_spacing: t.line_spacing, color: t.color, cached: t.layout.clone() }
+        TextSnap { text: t.text.clone(), font: t.font.clone(), size: t.size, style: t.style, best_fit: t.best_fit, whole_words: false, min_size: t.min_size, max_size: t.max_size, align: t.align, rich: t.rich, hov: t.hov, vov: t.vov, line_spacing: t.line_spacing, color: t.color, cached: t.layout.clone() }
     }
 }
 
