@@ -78,6 +78,7 @@ struct Measured {
     comp: Value,
     width: f32,
     tidy: u8,
+    text: String,
     height: Option<f32>,
 }
 
@@ -375,7 +376,13 @@ impl DesktopLayout {
         if now != old {
             return false;
         }
-        if texts != old.epochs.2 && self.measured.borrow().iter().any(|m| crate::render::measure_text(vm, &m.comp, Some(m.width), m.tidy).map(|(_, h)| h) != m.height) {
+        if texts != old.epochs.2 && self.measured.borrow_mut().iter_mut().any(|m| {
+            let text = written(&m.comp);
+            text != m.text && {
+                m.text = text;
+                crate::render::measure_text(vm, &m.comp, Some(m.width), m.tidy).map(|(_, h)| h) != m.height
+            }
+        }) {
             return false;
         }
         now.epochs.2 = texts;
@@ -385,7 +392,7 @@ impl DesktopLayout {
 
     fn measure(&self, vm: &Vm, comp: &Value, width: f32, tidy: u8) -> Option<f32> {
         let height = crate::render::measure_text(vm, comp, Some(width), tidy).map(|(_, h)| h);
-        self.measured.borrow_mut().push(Measured { comp: comp.clone(), width, tidy, height });
+        self.measured.borrow_mut().push(Measured { comp: comp.clone(), width, tidy, text: written(comp), height });
         height
     }
 
@@ -2172,6 +2179,10 @@ pub(crate) fn shake(vm: &mut Vm, tr: &Value, to: [f32; 3]) {
 fn close(a: Xf, b: Xf) -> bool {
     [(a.origin[0], b.origin[0]), (a.origin[1], b.origin[1]), (a.w, b.w), (a.h, b.h), (a.scale[0], b.scale[0]), (a.scale[1], b.scale[1])]
         .iter().all(|(a, b)| (a - b).abs() < 0.02)
+}
+
+fn written(comp: &Value) -> String {
+    with_comp(comp, |c| if let CK::Text(t) = &c.k { t.text.clone() } else { String::new() }).unwrap_or_default()
 }
 
 /// The text a node shows (its Text component's), empty when it has none.
