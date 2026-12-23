@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, the rows of the Steam achievements are evenly spaced.
+
 ## [0.12.32] - 2026-12-23
 
 - On the console, titles and texts no longer touch the frame lines: Welcome Back, Inventory, Gold Diggers, Beards, Cooking, Daily Spin, Bottomless Pit, Settings and the stats column have room around them.
