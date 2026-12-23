@@ -405,7 +405,7 @@ fn automatic_boost_and_merge_leave_the_same_save() {
     assert!(steps < reference_steps);
 }
 
-/// Guards 26, 27 and 28: every page leaves the same save, and the Inventory page opens with the same item texts and bonuses.
+/// Guards 26 to 29: every page leaves the same save, and the Inventory page opens with the same item texts, bonuses and statistics.
 #[test]
 #[ignore = "needs prepared game data and a late-game save"]
 fn pages_open_without_the_unseen_item_texts() {
@@ -416,7 +416,7 @@ fn pages_open_without_the_unseen_item_texts() {
         let mut vm = late_game(&dll, &assets, &save);
         if !guarded {
             for method in &mut Rc::get_mut(&mut vm.prog).unwrap().methods {
-                if ["itemTooltipText", "updateEquipmentBonus", "updateBonuses"].contains(&method.name.as_ref()) {
+                if ["itemTooltipText", "updateEquipmentBonus", "updateBonuses", "updateDisplay"].contains(&method.name.as_ref()) {
                     method.guard = 0;
                 }
             }
@@ -427,6 +427,10 @@ fn pages_open_without_the_unseen_item_texts() {
             clr::autoplay::swap_menu(&mut vm, menu);
             states.push(clr::autoplay::save_text(&mut vm).unwrap());
             if menu == 4 {
+                let display = vm.eng.user_comps.iter().filter_map(Value::as_obj).find(|o| vm.types[o.ty as usize].name == "EquipmentDisplay").cloned().unwrap();
+                let shown = clr::unity::with_comp(&Value::Obj(member(&vm, &display, "equipStats")), |c| if let clr::unity::CK::Text(text) = &c.k { text.text.clone() } else { String::new() }).unwrap();
+                assert!(shown.contains("Special Bonuses"), "{shown}");
+                states.push(shown);
                 for value in vm.eng.user_comps.clone() {
                     let Some(slot) = value.as_obj() else { continue };
                     if vm.types[slot.ty as usize].name == "InventoryController" {
