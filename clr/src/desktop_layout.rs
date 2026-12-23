@@ -1199,7 +1199,7 @@ impl DesktopLayout {
             self.no_block = true;
             if let Some((deck, dx)) = self.named(&menu, mx, "Deck Slots") {
                 let cells = self.cells(&deck, dx);
-                if let Some([x0, y0, x1, y1]) = group_bounds(&cells) {
+                if let Some([x0, y0, _, y1]) = group_bounds(&cells) {
                     let k = ((target - EDGE_GAP - y0) / (y1 - y0)).clamp(GRID_MIN, 1.0);
                     self.scale_group(&cells, k);
                     for (cell, at) in cells.iter().filter(|_| k < 1.0) {
@@ -1208,8 +1208,11 @@ impl DesktopLayout {
                         self.text_fit.extend(texts.iter().filter_map(|(text, _)| id(text)));
                     }
                     self.rigid.insert(id(&deck).unwrap());
-                    let inset = (x1 - x0) * (1.0 - k) / 2.0;
-                    for (button, bx) in self.sel_with_text_where(&menu, mx, &|t| t == "Page 1" || t == "Page 2") {
+                    // the page buttons start at the deck's left edge, wherever it is now
+                    let edge = group_bounds(&self.cells(&deck, dx)).map_or(x0, |b| b[0]);
+                    let buttons = self.sel_with_text_where(&menu, mx, &|t| t.starts_with("Page "));
+                    let inset = edge - buttons.iter().map(|(_, bx)| left(*bx)).fold(f32::MAX, f32::min);
+                    for (button, bx) in buttons {
                         self.map_rects(&button, bx, &|r| horizontal(r, left(r) + inset, width(r)));
                     }
                 }
