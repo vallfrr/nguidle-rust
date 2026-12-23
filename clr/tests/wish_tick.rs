@@ -730,3 +730,39 @@ fn everything_at_work_leaves_the_same_save() {
     assert!(states[0] != states[3], "nothing advanced");
     assert!(steps < reference_steps);
 }
+
+/// Guard 39: the levels the hacks gain in the time away, the thirteenth raising the speed of the ones after it.
+#[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn hacks_gain_the_same_levels_away() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let run = |guarded: bool| {
+        let mut vm = late_game(&dll, &assets, &save);
+        if !guarded {
+            for method in Rc::get_mut(&mut vm.prog).unwrap().methods.iter_mut().filter(|m| matches!(m.guard, 35 | 39)) {
+                method.guard = 0;
+            }
+        }
+        let steps: Vec<_> = (0..15).flat_map(|hack| [
+            format!("set,Character.hacks.hacks[{hack}].res3,{}", 10i64.pow(5 + hack % 5)),
+            format!("set,Character.hacks.hacks[{hack}].level,{}", if hack == 13 { 0 } else { 900 }),
+        ]).collect();
+        clr::script::run_steps(&mut vm, &steps);
+        let character = vm.eng.user_comps.iter().find_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == "Character").cloned()).unwrap();
+        let away = vm.find_method(character.ty, "hacksOfflineProgress", 2).unwrap();
+        let start = vm.steps;
+        let states: Vec<_> = [60, 3600, 28800].into_iter().map(|seconds| {
+            vm.invoke(away, [Value::Obj(character.clone()), Value::I32(seconds)]).unwrap_or_else(|error| panic!("raised {}", vm.describe(&error)));
+            clr::autoplay::save_text(&mut vm).unwrap()
+        }).collect();
+        (states, vm.steps - start)
+    };
+    let (states, steps) = run(true);
+    let (reference, reference_steps) = run(false);
+    println!("{steps} instead of {reference_steps}");
+    assert!(states == reference, "the saves differ");
+    assert!(states[0] != states[2], "no level gained");
+    assert!(steps < reference_steps);
+}

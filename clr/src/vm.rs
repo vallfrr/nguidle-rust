@@ -82,6 +82,8 @@ pub struct Vm {
     ngu_bonuses: Vec<(u32, Value)>,
     /// Which updates may read them again: 1 for the NGU and the resource bars, 2 for the augments and the blood magic, 0 for none.
     bonus_updates: u8,
+    /// The last hack whose progress was asked for.
+    last_hack: i32,
     /// Instructions of the last two inventory refreshes since an automatic boost or merge started or moved an item.
     inventory_refreshes: [Option<u64>; 2],
     effective_boss_fields: Option<[(u32, usize); 3]>,
@@ -138,6 +140,7 @@ impl Vm {
             ngu_speed: None,
             ngu_bonuses: vec![],
             bonus_updates: 0,
+            last_hack: 13,
             inventory_refreshes: [None; 2],
             effective_boss_fields: None,
             augment_cost_fields: None,
@@ -559,9 +562,11 @@ impl Vm {
             _ if guard_off(34) => false,
             _ if guard == 34 => ngu(&self.callstack),
             Some((speed, callers)) if method(speed).guard == 34 => ngu(callers),
-            // the energy, magic or resource 3 bar and the text it writes (37), the hacks (39), an augment or a blood ritual (40)
+            // the progress of a hack, for the update of them all or for the time away
+            Some((hack, [.., all])) if method(hack).guard == 39 => method(all).guard == 39,
+            // the energy, magic or resource 3 bar and the text it writes (37), an augment or a blood ritual (40)
             _ => self.callstack.first().map(|id| method(id).guard).is_some_and(|update| {
-                matches!(update, 37 | 39 | 40) && self.callstack.iter().all(|id| method(id).guard == update)
+                matches!(update, 37 | 40) && self.callstack.iter().all(|id| method(id).guard == update)
             }),
         }
     }
@@ -612,9 +617,14 @@ impl Vm {
                     }
                     None
                 }
-                // a hack writes its text when it levels: the bonus one of them gives to the speed of all may have changed
-                39 if mi.name == "checkTextUpdate" => {
-                    self.ngu_bonuses.clear();
+                // Hack 13 raises the speed of all: its levels change between two times it is asked for, or before the next hack.
+                39 => {
+                    let hack = match self.slots.get(base + 1) {
+                        Some(Value::I32(id)) if mi.name == "progressPerTick" => *id,
+                        _ => 13,
+                    };
+                    if hack == 13 || self.last_hack == 13 { self.ngu_bonuses.clear(); }
+                    self.last_hack = hack;
                     None
                 }
                 34 if shared => self.ngu_speed.clone(),
