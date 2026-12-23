@@ -119,7 +119,7 @@ fn read_font(file: &str) -> Option<fontdue::Font> {
 
 pub(crate) fn prepare_startup_fonts() -> Option<std::thread::JoinHandle<Vec<(String, fontdue::Font)>>> {
     std::thread::Builder::new().name("ngu-fonts".into()).stack_size(512 * 1024).spawn(|| {
-        [2487, 2490, 2491, 2492].into_iter().filter_map(|asset| {
+        [2487, 2490, 2491, 2492, 2489].into_iter().filter_map(|asset| {
             let name = format!("sharedassets0.assets_{asset}.ttf");
             let font = read_font(&name)?;
             Some((name, font))
