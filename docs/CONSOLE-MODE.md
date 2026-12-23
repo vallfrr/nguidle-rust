@@ -29,7 +29,8 @@ six skills of the page, left / right change the zone. Fight Boss: F A R T S of t
 the pages, cross is ctrl + click on the item under the selection (trash, consume, transform), circle applies all boosts to it (A + click),
 triangle merges it with its copies (D + click), square protects it (shift + click), up / down / R + L turn a boost into power / toughness /
 special (Q / W / E + click). Cards: left / right turn the deck pages, cross throws the card away (ctrl + click), square protects
-it (shift + click). Elsewhere: cross is shift + click on the
+it (shift + click). Elsewhere: left / right turn the pages of every page that has some (fruits, diggers, item list, bestiary,
+achievements, perks, quirks, hacks, wishes), cross is shift + click on the
 selection (the custom buttons), triangle takes the energy back from every feature except training (the game's R), square the
 magic (T), circle the third resource (F).
 

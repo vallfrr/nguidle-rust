@@ -107,6 +107,39 @@ fn cell_of(comp: &Value) -> Value {
     }
 }
 
+/// Among the controls of a page of the game, the button that turns to the next page (or the one before): `None` at the last
+/// (first) one, or when there are no pages.
+pub(crate) fn turn(vm: &Vm, controls: &[crate::focus::Focusable], forward: bool) -> Option<Value> {
+    let calls: Vec<(String, Value, i32, Value)> = controls.iter().filter_map(|f| {
+        with_go(&f.go, |g| g.comps.clone())?.iter().find_map(|c| {
+            let click = with_comp(c, |c| match &c.k { CK::Sel(s) => Some(s.on_click.clone()), _ => None }).flatten()?;
+            with_comp(&click, |c| match &c.k {
+                CK::Event(ev) => ev.persistent.iter().find(|p| matches!(p.method.as_str(), "changePage" | "pageUp" | "pageDown")).map(|p| (p.method.clone(), p.target.clone(), p.arg_i)),
+                _ => None,
+            }).flatten()
+        }).map(|(method, target, page)| (method, target, page, f.go.clone()))
+    }).collect();
+    let Some(ctrl) = calls.iter().find(|c| c.0 == "changePage").map(|c| c.1.clone()) else {
+        // the bestiary: `pageUp` is the page after
+        let wanted = if forward { "pageUp" } else { "pageDown" };
+        return calls.into_iter().find(|c| c.0 == wanted).map(|c| c.3);
+    };
+    let int = |v: Value| if let Value::I32(n) = v { Some(n) } else { None };
+    // the item list, the quirks and the wishes only know what their first cell shows
+    let first = |list: &str| int(field(vm, items(&field(vm, &ctrl, list)).first()?, "id"));
+    let shown = |list: &str, size: i32| {
+        let id = first(list)?;
+        let at = items(&field(vm, &ctrl, "curValidUpgradesList")).iter().position(|v| int(v.clone()) == Some(id))?;
+        Some(at as i32 / size.max(1))
+    };
+    let now = first("itemList").map(|id| (id - 1) / page_size(vm, 1))
+        .or_else(|| shown("quirkControllers", page_size(vm, 3)))
+        .or_else(|| shown("pods", items(&field(vm, &ctrl, "pods")).len() as i32))
+        .or_else(|| ["curPage", "page"].iter().find_map(|name| int(field(vm, &ctrl, name))))?;
+    let wanted = now + if forward { 1 } else { -1 };
+    calls.into_iter().find(|c| c.0 == "changePage" && c.2 == wanted).map(|c| c.3)
+}
+
 /// Page buttons of a controller: buttons whose click calls its `changePage(n)`, by page.
 fn page_buttons(vm: &Vm, ctrl: &Value) -> Vec<(i32, Value)> {
     let ctrl_go = go_of(ctrl);

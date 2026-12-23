@@ -958,8 +958,17 @@ impl Console {
                 _ => None,
             },
             // everywhere else: shift + click on the selection (custom buttons); take the energy, the magic or the third
-            // resource back from every feature
+            // resource back from every feature; turn the pages
             _ => match c {
+                'l' | 'r' => {
+                    let controls = crate::focus::collect(vm);
+                    let button = crate::repage::turn(vm, &controls, c == 'r')?;
+                    let selected = vm.eng.focus.clone();
+                    crate::focus::select_control(vm, &button);
+                    let at = crate::focus::activation_point(vm);
+                    crate::focus::select_control(vm, &selected);
+                    return at.map(|(x, y)| Click { x, y, button: 0, phase: Phase::Full, key: 0 });
+                }
                 'x' => return modified(vm, SHIFT),
                 't' => Some(key('r')),
                 's' => Some(key('t')),
