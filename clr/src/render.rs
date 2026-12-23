@@ -1797,7 +1797,9 @@ fn parse_rich(s: &str, rich: bool, base: [f32; 4], size: f32, bold0: bool) -> Ve
                 }
             }
         }
-        out.push(Run { ch: cs[i], color: *colors.last().unwrap(), bold, size: *sizes.last().unwrap() });
+        // a tab is four spaces wide (the game writes two before a boss's name, under its crown)
+        let (ch, n) = if cs[i] == '\t' { (' ', 4) } else { (cs[i], 1) };
+        out.extend((0..n).map(|_| Run { ch, color: *colors.last().unwrap(), bold, size: *sizes.last().unwrap() }));
         i += 1;
     }
     out
@@ -1936,7 +1938,14 @@ mod sharp_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::ReadAhead;
+    use super::{parse_rich, ReadAhead};
+
+    /// A boss's name starts after its crown.
+    #[test]
+    fn a_tab_is_four_spaces_wide() {
+        let line: String = parse_rich("<b>\t\tKING</b>", true, [0.0; 4], 14.0, false).iter().map(|r| r.ch).collect();
+        assert_eq!(line, "        KING");
+    }
 
     /// A page waits for its large picture without stopping, and draws on when the picture does not exist.
     #[test]
