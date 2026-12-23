@@ -4,6 +4,8 @@
 
 ## [0.12.25] - 2026-12-23
 
+- Fix: a card could not be cast before the game was saved and loaded again ("You need more mayo"): an array of numbers made by the game started with nulls instead of zeros.
+- Tests: the full-game script also plays the late game from a complete state (quest, dish, hack, beard, digger, wish, perk, quirk, card, fruit, titan, tower, a whole challenge, Evil and Sadistic difficulty), then loads its save back.
 - Fix: in console mode, the first line of an active digger no longer runs under its upgrade button, and the text of Fight Boss starts under the player's HP bar instead of against the frame's bolt.
 - Preparing a save takes 58 % fewer instructions (43.7 to 18.3 million on a full save): arrays of bytes are kept as bytes, and field names are no longer copied for every object. The written save is the same to the byte. On the Vita this was the regular stall of every autosave.
 - Fix: in console mode, cross clicks the buttons of the lists that scroll (Basic Training, Augments, Spend EXP) at once. It took them for items to pick up: the button stayed down and every other press only released it.

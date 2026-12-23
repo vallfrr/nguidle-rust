@@ -34,6 +34,7 @@ pub struct Options {
 
 const TICK: f32 = 1.0 / 30.0;
 const UNLOCK: &str = include_str!("../../dev/unlock.steps");
+const COMPLETE: &str = include_str!("../../dev/complete.steps");
 
 fn frames(vm: &mut Vm, n: usize) {
     for _ in 0..n {
@@ -198,6 +199,9 @@ pub fn run(vm: &mut Vm, opts: &Options) -> Vec<Check> {
     // 7. Console mode: every focusable element answers the controller and nothing raises.
     console(vm, &mut r, roots.len());
     controller(vm, &mut r);
+
+    // 8. The late game: each feature is used once, up to a finished challenge and Evil difficulty.
+    late_game(vm, &mut r);
 
     r.check("no exception", vm.eng.exceptions == errors_before, format!("{} reported in the whole run", vm.eng.exceptions - errors_before));
     r.checks
@@ -508,6 +512,48 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     r.check("cross clicks buttons", held.is_empty(), format!("{} buttons taken for an item to carry {}", held.len(), held.join(" ")));
     r.check("controller steps without exception", vm.eng.exceptions == before, format!("{} reported", vm.eng.exceptions - before));
     steps(vm, &["menu,0"]);
+}
+
+/// Every late feature used once from a complete state, through the game's own methods and boxes: the value it must change.
+fn late_game(vm: &mut Vm, r: &mut Report) {
+    let lines: Vec<&str> = COMPLETE.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("get,")).collect();
+    let before = vm.eng.exceptions;
+    steps(vm, &["consolemode,off"]);
+    steps(vm, &lines);
+    steps(vm, &["set,Character.settings.autoKillTitans,false", "set,Character.adventure.autoattacking,true", "menu,3", "w,3"]);
+    type Changed = fn(f64, f64) -> bool;
+    let up: Changed = |a, b| b > a;
+    let uses: [(&str, &str, &[&str], Changed); 16] = [
+        ("quest", "Character.beastQuest.quirkPoints", &["call,BeastQuestController.clearQuest", "call,BeastQuestController.startQuest", "set,Character.beastQuest.curDrops,60", "call,BeastQuestController.completeQuest"], up),
+        ("dish", "Character.cooking.expBonus", &["set,Character.cooking.cookTimer,100000", "call,CookingController.consumeDish"], up),
+        ("hack", "Character.hacks.hacks[0].level", &["call,HacksController.addR3,0,1000000000", "w,300"], up),
+        ("beard", "Character.beards.beards[0].beardLevel", &["set,Character.magic.curMagic,9000000000000000000", "call,AllBeardsController.clearActiveBeards", "call,AllBeardsController.activateBeard,0", "w,300"], up),
+        ("digger", "Character.diggers.diggers[3].active", &["call,AllGoldDiggerController.activateDigger,3"], |a, b| a != b),
+        ("wish", "Character.wishes.wishes[0].progress", &["set,Character.wishes.wishes[0].level,0", "set,Character.wishes.wishes[0].energy,1000000000000", "set,Character.wishes.wishes[0].magic,1000000000000", "set,Character.wishes.wishes[0].res3,1000000000", "w,300"], up),
+        ("perk", "Character.adventure.itopod.perkPoints", &["set,Character.adventure.itopod.perkLevel[0],0", "call,ItopodPerkController.tryLevelUp,0"], |a, b| b < a),
+        ("quirk", "Character.beastQuest.quirkPoints", &["set,Character.beastQuest.quirkLevel[0],0", "call,BeastQuestPerkController.tryLevelUp,0"], |a, b| b < a),
+        ("card", "Character.cards.cards[0].effectAmount", &["set,Character.cards.cards[0].isProtected,false", "call,CardsController.tryConsumeCard,0"], |a, b| a != b),
+        ("fruit", "Character.yggdrasil.fruits[2].harvests", &["call,FruitController.consumeFruit,2"], up),
+        ("titan", "Character.adventure.titan1Kills", &["call,ZoneSelector.changeZone,6", "set,Character.adventure.boss1Spawn.totalseconds,1000000", "w,900"], |a, b| b == a + 1.0),
+        ("tower", "Character.adventure.itopod.pointProgress", &["set,Character.adventure.itopodStart,100", "set,Character.adventure.itopodEnd,200", "call,ZoneSelector.changeZone,1000", "w,300"], |a, b| a != b),
+        ("challenge starts", "Character.challenges.inChallenge", &["set,Character.rebirthTime.totalseconds,100000", "call,Rebirth.startBasicChallenge", "w,3", "click,Yeah", "w,5"], |a, b| a == 0.0 && b == 1.0),
+        ("challenge completed", "Character.challenges.basicChallenge.curCompletions", &["set,Character.bossID,59", "w,30"], |a, b| b == a + 1.0),
+        ("Evil difficulty", "Character.settings.rebirthDifficulty", &["set,Character.rebirthTime.totalseconds,100000", "call,Rebirth.setEvilNextRebirth", "call,Rebirth.rebirthDifficultySwitch", "w,3", "click,Yeah", "w,30"], |a, b| a == 0.0 && b == 1.0),
+        ("Sadistic difficulty", "Character.settings.rebirthDifficulty", &["set,Character.rebirthTime.totalseconds,100000", "set,Character.highestHardBoss,301", "set,Character.attackBoost,1E+30", "call,Rebirth.setSadisticNextRebirth", "call,Rebirth.rebirthDifficultySwitch", "w,3", "click,Yeah", "w,30"], |a, b| a == 1.0 && b == 2.0),
+    ];
+    let mut wrong = vec![];
+    let count = uses.len();
+    for (name, path, actions, changed) in uses {
+        let was = number(vm, path);
+        steps(vm, actions);
+        let now = number(vm, path);
+        if !was.zip(now).is_some_and(|(a, b)| changed(a, b)) {
+            wrong.push(format!("{name} {was:?} -> {now:?}"));
+        }
+    }
+    r.check("late game", wrong.is_empty() && vm.eng.exceptions == before, format!("{} of {count} features answer, {} exceptions {}", count - wrong.len(), vm.eng.exceptions - before, wrong.join("; ")));
+    let reloaded = base64_save(vm).and_then(|s| load_base64(vm, &s));
+    r.check("late save loads back", reloaded.is_ok(), format!("{reloaded:?}"));
 }
 
 /// The report as text, and whether every step passed.
