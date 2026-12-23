@@ -31,6 +31,7 @@ The interpreter identifies the following game methods in `clr/src/program.rs` an
 | 25 | InventoryController.swap*, infinityCubeAll | An item may have moved: 23 refreshes again. Covered by the same test. |
 | 26 | InventoryController.itemTooltipText | Asked by a slot of the Inventory page while another page is open: the text, read only by the pointer on that page and written again when it opens, is not built. Marking an item of level 100 as maxed is kept. Covered by `pages_open_without_the_unseen_item_texts`, on four saves. |
 | 27 | AllItemListController.updateEquipmentBonus | Count the items found and maxed natively. The totals are shown by the original code. Covered by the same test. |
+| 28 | InventoryController.updateBonuses | Called by a part of updateInventory: the refresh counts the bonuses of the equipment again after each piece it draws. The first count (after the accessories) and the last one are kept, the ones between are skipped. Covered by the same test and by `automatic_boost_and_merge_leave_the_same_save`, on four saves. |
 
 The named tests use prepared game data and a suitable save. They compare specific scenarios and do not prove that all possible inputs behave identically. Guard 1 was removed because the skipped updates changed the stored UI state. The remaining guards need broader evidence.
 

@@ -314,6 +314,7 @@ impl Program {
                             && typedef_name(&self.res, ti) == "InventoryController" => 25,
                         "itemTooltipText" if typedef_name(&self.res, ti) == "InventoryController" => 26,
                         "updateEquipmentBonus" if typedef_name(&self.res, ti) == "AllItemListController" => 27,
+                        "updateBonuses" if typedef_name(&self.res, ti) == "InventoryController" => 28,
                         _ => 0,
                     },
                 });
