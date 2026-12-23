@@ -40,6 +40,7 @@ pub fn export(data_dir: &Path, out: &Path) -> Result<Summary> {
     scene::park_card_preview(&mut objects);
     scene::fit_card_labels(&mut objects);
     scene::hide_unavailable_online_ui(&mut objects);
+    scene::drop_unread_fields(&mut objects);
 
     let mut resources = Vec::new();
     let mut tags = None;

@@ -90,6 +90,7 @@ This index covers first-party tracked Rust source files. The source file names i
 - `clr/src/unity_api/runtime.rs` — Unity intrinsic dispatch for runtime.
 - `clr/src/unity_api/scene.rs` — Unity intrinsic dispatch for scene.
 - `clr/src/unity_api/services.rs` — Unity intrinsic dispatch for services.
+- `clr/src/unity/json.rs` — The scene's JSON values, borrowed from the file's text.
 - `clr/src/unity/scene.rs` — Scene loading and deserialization.
 - `clr/src/vm/instructions.rs` — VM instruction dispatch and evaluation-stack integration.
 - `clr/src/session.rs` — Safe, documented host of the whole game: implements the platform interface (`Session`).

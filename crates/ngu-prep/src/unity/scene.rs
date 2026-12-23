@@ -110,6 +110,47 @@ pub fn park_card_preview(objects: &mut Map<String, Value>) {
     }
 }
 
+/// Removes what the engine never reads (sprite meshes, collision shapes, animation names...): over a third of the scene,
+/// which a console has to read through at every start. The game's own scripts keep all their fields.
+pub fn drop_unread_fields(objects: &mut Map<String, Value>) {
+    const SPRITE: &[&str] = &[
+        "m_Name",
+        "m_Rect",
+        "m_RD",
+        "m_Border",
+        "m_Pivot",
+        "m_PixelsToUnits",
+    ];
+    const UNREAD_UI: &[&str] = &[
+        "m_OnCullStateChanged",
+        "m_AnimationTriggers",
+        "m_SpriteState",
+        "m_Navigation",
+        "m_PixelsPerUnitMultiplier",
+        "m_UseSpriteMesh",
+        "m_Material",
+        "m_Maskable",
+    ];
+    for (_, record) in objects.iter_mut() {
+        let sprite = record["t"] == "Sprite";
+        let renderer = record["t"] == "CanvasRenderer";
+        let ui = record["t"] == "MonoBehaviour" && record["script"]["asm"] != "Assembly-CSharp.dll";
+        let Some(fields) = record.get_mut("d").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if sprite {
+            fields.retain(|name, _| SPRITE.contains(&name.as_str()));
+            if let Some(mesh) = fields.get_mut("m_RD").and_then(Value::as_object_mut) {
+                mesh.retain(|name, _| name == "texture");
+            }
+        } else if renderer {
+            fields.retain(|name, _| matches!(name.as_str(), "m_GameObject" | "m_Enabled"));
+        } else if ui {
+            fields.retain(|name, _| !UNREAD_UI.contains(&name.as_str()));
+        }
+    }
+}
+
 /// Marks interface elements for online services the port does not offer.
 pub fn hide_unavailable_online_ui(objects: &mut Map<String, Value>) {
     let mut hidden = Vec::new();
@@ -286,5 +327,28 @@ pub fn fit_card_labels(objects: &mut Map<String, Value>) {
         font["m_BestFit"] = Value::Bool(true);
         font["m_MinSize"] = small.into();
         font["m_MaxSize"] = size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_unread_fields_are_dropped() {
+        let ui = json!({"m_Color": 1, "m_Navigation": {}});
+        let mut objects = json!({
+            "s": {"t": "Sprite", "d": {"m_Name": "a", "m_PhysicsShape": [1], "m_RD": {"texture": "t", "m_VertexData": [1]}}},
+            "u": {"t": "MonoBehaviour", "script": {"asm": "UnityEngine.UI.dll"}, "d": ui.clone()},
+            "g": {"t": "MonoBehaviour", "script": {"asm": "Assembly-CSharp.dll"}, "d": ui.clone()},
+        });
+        drop_unread_fields(objects.as_object_mut().unwrap());
+        assert_eq!(
+            objects["s"]["d"],
+            json!({"m_Name": "a", "m_RD": {"texture": "t"}})
+        );
+        assert_eq!(objects["u"]["d"], json!({"m_Color": 1}));
+        assert_eq!(objects["g"]["d"], ui);
     }
 }
