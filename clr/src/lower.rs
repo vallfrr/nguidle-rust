@@ -37,6 +37,29 @@ pub fn ty_name(t: &Ty, vm: &Vm) -> String {
     }
 }
 
+/// `newarr` names its element by reference (`[mscorlib]System.Int32`): the primitive it is, so that the array starts with
+/// zeros and not with nulls.
+fn primitive(t: Ty) -> Ty {
+    match &t {
+        Ty::Ext(n, _) => match n.as_str() {
+            "System.Boolean" => Ty::Bool,
+            "System.Char" => Ty::Char,
+            "System.SByte" => Ty::I8,
+            "System.Byte" => Ty::U8,
+            "System.Int16" => Ty::I16,
+            "System.UInt16" => Ty::U16,
+            "System.Int32" => Ty::I32,
+            "System.UInt32" => Ty::U32,
+            "System.Int64" => Ty::I64,
+            "System.UInt64" => Ty::U64,
+            "System.Single" => Ty::F32,
+            "System.Double" => Ty::F64,
+            _ => t,
+        },
+        _ => t,
+    }
+}
+
 fn conv_ty(c: &ConversionType) -> Ty {
     match c {
         ConversionType::Int8 => Ty::I8,
@@ -496,8 +519,7 @@ impl Vm {
                 _ => Op::Unsupported(Rc::from("external ldvirtftn")),
             },
             I::NewArray(t) => {
-                let ty = self.prog.ty_of(t);
-                Op::Newarr(ty)
+                Op::Newarr(primitive(self.prog.ty_of(t)))
             }
             I::NewObject(u) => self.lower_newobj(u),
             I::Rethrow => Op::Rethrow,
