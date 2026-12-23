@@ -56,6 +56,11 @@ fn field(vm: &Vm, obj: &Value, name: &str) -> Value {
     }
 }
 
+/// The objects a controller of the game keeps in one of its lists.
+pub(crate) fn listed(vm: &Vm, controller_type: &str, name: &str) -> Vec<Value> {
+    controller(vm, controller_type).map(|c| items(&field(vm, &c, name))).unwrap_or_default()
+}
+
 fn set_field(vm: &Vm, obj: &Value, name: &str, v: Value) {
     if let Value::Obj(o) = obj {
         if let Some(s) = vm.types[o.ty as usize].fields.iter().position(|n| n == name) {

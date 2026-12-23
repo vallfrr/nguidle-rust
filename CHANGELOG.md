@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the Vita, the pictures of the achievements are read before their page is opened: it stopped the game for a third of a second.
+
 - Console mode: the title starts on Load Game when a slot is used and there is no autosave (it started on Create New Game).
 
 ## [0.12.28] - 2026-12-23
