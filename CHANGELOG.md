@@ -7,6 +7,7 @@
 - On the Vita, a button that went down or up in the very frame that ended a press was ignored. It is now read on the next frame.
 - Console mode: circle goes back from a page opened by a button, Start or Select (Item List, Achievements, Challenges, Settings...), and the selection returns to the button that led there. It only let go of the selection.
 - Console mode: Rebirth, Spend EXP and Info 'n Stuff take the selection when they are opened from the player column, and Item List, Achievements and the Bestiary open on their first box.
+- The perks and quirks pages ordered by cost open as fast as the others: the game reads its sorted list entry by entry, and each read copied the whole list.
 - Pages open faster (about 40 % less work): the texts of the bag's items, which only its own page shows, are no longer written again at every page change.
 - Fix: with a real controller, part of the console mode's navigation rules did not apply: about 350 of 8,000 moves led elsewhere (from the page to the player column, onto a scrollbar or an invisible control). `moves` now checks the path a controller takes.
 - Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.

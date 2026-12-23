@@ -443,3 +443,31 @@ fn pages_open_without_the_unseen_item_texts() {
     assert!(states.len() > 100 && states == reference, "the saves or the texts differ");
     assert!(steps < reference_steps);
 }
+
+#[test]
+#[ignore = "Requires the player's prepared game and save"]
+fn perks_are_ordered_by_cost() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let mut vm = late_game(&dll, &assets, &save);
+    let perks = vm.eng.user_comps.iter().filter_map(Value::as_obj).find(|o| vm.types[o.ty as usize].name == "ItopodPerkController").cloned().expect("perk controller");
+    let order = vm.find_method(perks.ty, "orderBaseCost", 1).unwrap();
+    let fill = vm.find_method(perks.ty, "constructFullList", 1).unwrap();
+    tick(&mut vm, fill, &perks);
+    let numbers = |vm: &Vm, name: &str| -> Vec<f64> {
+        match &*member(vm, &perks, name).x.borrow() {
+            Ext::List(items) | Ext::Arr(items) => items.iter().map(|v| match v { Value::F64(x) => *x, v => v.as_i64() as f64 }).collect(),
+            _ => panic!("{name} is not a list"),
+        }
+    };
+    let (mut expected, cost) = (numbers(&vm, "curValidUpgradesList"), numbers(&vm, "cost"));
+    expected.sort_by(|a, b| cost[*a as usize].total_cmp(&cost[*b as usize]));
+    let dictionary = vm.type_id("System.Collections.Generic.Dictionary`2");
+    let slot = field(&vm, &perks, "dictDouble");
+    perks.f.borrow_mut()[slot] = Value::Obj(Obj::new(dictionary, 0, Ext::Dict(Default::default())));
+    let start = std::time::Instant::now();
+    tick(&mut vm, order, &perks);
+    println!("{} perks ordered in {:?}", expected.len(), start.elapsed());
+    assert!(expected.len() > 100 && numbers(&vm, "curValidUpgradesList") == expected);
+}

@@ -32,6 +32,18 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
         },
         "System.Linq.Enumerable::ElementAt" => |vm, a| {
             let index = a[1].as_i32() as usize;
+            // the perks and quirks ordered by cost read a dictionary entry by entry: no copy of all of it for each one
+            let source = vm.deref(a[0].clone());
+            let pair = match &source {
+                Value::Obj(o) => match &*o.x.borrow() {
+                    Ext::Dict(d) => d.iter().nth(index).cloned(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((key, value)) = pair {
+                return Ok(kvp(vm, key, value));
+            }
             match iter_values(vm, &a[0])?.into_iter().nth(index) {
                 Some(item) => Ok(item),
                 None => vm.throw("System.ArgumentOutOfRangeException", "index"),
