@@ -41,6 +41,10 @@ const REPEAT: f64 = 0.12;
 const FAST_AFTER: f64 = 1.5;
 const REPEAT_FAST: f64 = 0.05;
 const DROPDOWN_REPEAT: f64 = 0.082;
+/// Left stick: a direction starts past the first, ends under the second, and turns when the other axis leads by the third.
+const STICK_PUSH: f32 = 0.5;
+const STICK_BACK: f32 = 0.35;
+const STICK_TURN: f32 = 0.2;
 /// Right stick: dead zone and speed (game pixels per second at full deflection).
 const DEAD_ZONE: f32 = 0.22;
 const SCROLL_SPEED: f32 = 390.0;
@@ -72,18 +76,26 @@ pub struct Decoder {
     next_dropdown: f64,
 }
 
-fn direction_of(state: &State) -> Option<char> {
+/// Where the d-pad or the left stick points. The stick follows its longer axis: a push to the right that is a little off goes
+/// right, not up. The direction already `held` stays until another one clearly wins or the stick comes back, so that a thumb
+/// near the diagonal or near the threshold gives one move and not several.
+fn direction_of(state: &State, held: Option<char>) -> Option<char> {
+    let pressed = [(UP, 'u'), (DOWN, 'd'), (LEFT, 'l'), (RIGHT, 'r')].into_iter().filter(|(bit, _)| state.buttons & bit != 0).map(|(_, d)| d);
+    if let Some(first) = pressed.clone().next() {
+        return pressed.clone().find(|d| Some(*d) == held).or(Some(first));
+    }
     let (x, y) = state.left;
-    if state.buttons & UP != 0 || y < -0.5 {
-        Some('u')
-    } else if state.buttons & DOWN != 0 || y > 0.5 {
-        Some('d')
-    } else if state.buttons & LEFT != 0 || x < -0.5 {
-        Some('l')
-    } else if state.buttons & RIGHT != 0 || x > 0.5 {
-        Some('r')
-    } else {
-        None
+    let push = |d: char| match d {
+        'u' => -y,
+        'd' => y,
+        'l' => -x,
+        _ => x,
+    };
+    let longer = if x.abs() >= y.abs() { if x < 0.0 { 'l' } else { 'r' } } else if y < 0.0 { 'u' } else { 'd' };
+    match held {
+        Some(d) if push(d) > STICK_BACK && (d == longer || push(longer) < push(d) + STICK_TURN) => Some(d),
+        _ if push(longer) > STICK_PUSH => Some(longer),
+        _ => None,
     }
 }
 
@@ -104,7 +116,7 @@ impl Decoder {
         let released = self.previous & !state.buttons;
         self.previous = state.buttons;
         let mut out = vec![];
-        let direction = direction_of(&state);
+        let direction = direction_of(&state, self.direction);
 
         if !console {
             self.l = Shoulder::default();
@@ -292,6 +304,22 @@ mod tests {
             fast += press(&mut d, DOWN, 0.016).len();
         }
         assert!(fast >= 20, "{fast}");
+    }
+
+    #[test]
+    fn a_stick_a_little_off_goes_where_it_points_once() {
+        let mut d = Decoder::default();
+        let mut stick = |x: f32, y: f32| d.update(State { left: (x, y), ..Default::default() }, 0.016, false, true);
+        // to the right, a little up: right
+        assert_eq!(stick(0.8, -0.55), vec![Pad::Dir('r')]);
+        // trembling around the diagonal and around the threshold: the same press
+        for (x, y) in [(0.6, -0.65), (0.65, -0.6), (0.48, -0.1), (0.52, 0.0), (0.4, 0.45)] {
+            assert_eq!(stick(x, y), vec![]);
+        }
+        // clearly down: down; back to the centre, then left
+        assert_eq!(stick(0.4, 0.9), vec![Pad::Dir('d')]);
+        assert_eq!(stick(0.0, 0.1), vec![]);
+        assert_eq!(stick(-0.9, 0.6), vec![Pad::Dir('l')]);
     }
 
     #[test]
