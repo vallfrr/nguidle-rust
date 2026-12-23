@@ -148,11 +148,10 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             Ok(Value::Obj(Obj::new(id, 0, Ext::None)))
         },
         "System.Text.Encoding::GetBytes" => |vm, a| {
-            let b = st(&a[1]).bytes().map(|x| Value::I32(x as i32)).collect();
-            Ok(new_array(vm, b))
+            Ok(byte_array(vm, st(&a[1]).into_bytes()))
         },
         "System.Text.Encoding::GetString" => |vm, a| {
-            let b: Vec<u8> = iter_values(vm, &a[1])?.iter().map(|v| v.as_i32() as u8).collect();
+            let b = bytes_of_value(vm, &a[1])?;
             Ok(Value::str(&String::from_utf8_lossy(&b)))
         },
         // ---------------------------------------------------------- Enum

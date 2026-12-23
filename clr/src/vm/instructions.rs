@@ -511,6 +511,7 @@ impl Vm {
                     match &a {
                         Value::Obj(o) => match &*o.x.borrow() {
                             Ext::Arr(v) => push!(Value::I32(v.len() as i32)),
+                            Ext::Bytes(b) => push!(Value::I32(b.len() as i32)),
                             _ => return self.throw("System.InvalidProgramException", "ldlen"),
                         },
                         _ => return self.throw("System.NullReferenceException", "ldlen"),
@@ -533,6 +534,7 @@ impl Vm {
                     let a = pop!();
                     match a {
                         Value::Obj(o) => {
+                            o.x.borrow_mut().unpack();
                             let n = match &*o.x.borrow() { Ext::Arr(v) => v.len(), _ => 0 };
                             if i < 0 || i as usize >= n {
                                 return self.throw("System.IndexOutOfRangeException", "Index was outside the bounds of the array.");

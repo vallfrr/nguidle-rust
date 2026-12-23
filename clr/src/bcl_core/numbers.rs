@@ -47,8 +47,7 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             Ok(Value::str(&b64_enc(&b)))
         },
         "System.Convert::FromBase64String" => |vm, a| {
-            let b = b64_dec(&st(&a[0])).iter().map(|x| Value::I32(*x as i32)).collect();
-            Ok(new_array(vm, b))
+            Ok(byte_array(vm, b64_dec(&st(&a[0]))))
         },
         // The game only constructs Decimal from Int64. Keep that value exact through Floor.
         "System.Decimal::op_Implicit" => |vm, a| {

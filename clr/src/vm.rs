@@ -322,7 +322,7 @@ impl Vm {
                 matches!(n, "System.String" | "System.Object" | "System.IComparable" | "System.IEnumerable" | "System.IConvertible")
             }
             (Value::Struct(s), TyOp::Class(c)) => self.is_subclass(s.ty, *c) || self.types[*c as usize].name == "System.Object",
-            (Value::Obj(o), TyOp::Array) => matches!(&*o.x.borrow(), Ext::Arr(_)),
+            (Value::Obj(o), TyOp::Array) => matches!(&*o.x.borrow(), Ext::Arr(_) | Ext::Bytes(_)),
             (Value::I32(_), TyOp::Prim(p)) => matches!(p, Ty::I32 | Ty::U32 | Ty::Bool | Ty::Char | Ty::I16 | Ty::U16 | Ty::I8 | Ty::U8 | Ty::Object),
             (Value::I64(_), TyOp::Prim(p)) => matches!(p, Ty::I64 | Ty::U64 | Ty::IntPtr | Ty::UIntPtr | Ty::Object),
             (Value::F32(_), TyOp::Prim(p)) => matches!(p, Ty::F32 | Ty::Object),
@@ -829,6 +829,7 @@ impl Vm {
             Value::Obj(o) => {
                 let r = match &*o.x.borrow() {
                     Ext::Arr(v) => v.get(i as usize).cloned(),
+                    Ext::Bytes(b) => b.get(i as usize).map(|x| Value::I32(*x as i32)),
                     _ => None,
                 };
                 match r {
@@ -843,7 +844,9 @@ impl Vm {
     pub fn elem_set(&mut self, a: &Value, i: i32, v: Value) -> R<()> {
         match a {
             Value::Obj(o) => {
-                let ok = match &mut *o.x.borrow_mut() {
+                let x = &mut *o.x.borrow_mut();
+                x.unpack();
+                let ok = match x {
                     Ext::Arr(arr) if i >= 0 && (i as usize) < arr.len() => {
                         arr[i as usize] = v;
                         true

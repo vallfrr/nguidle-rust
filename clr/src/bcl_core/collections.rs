@@ -35,6 +35,7 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             if let Value::Obj(o) = &t {
                 match &*o.x.borrow() {
                     Ext::List(l) | Ext::Arr(l) => return Ok(Value::I32(l.len() as i32)),
+                    Ext::Bytes(b) => return Ok(Value::I32(b.len() as i32)),
                     Ext::Dict(d) => return Ok(Value::I32(d.live as i32)),
                     _ => {}
                 }

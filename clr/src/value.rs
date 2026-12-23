@@ -38,12 +38,23 @@ pub enum Ext {
     /// Boxed user value type (struct/enum).
     Boxed(Value),
     Arr(Vec<Value>),
+    /// An array of bytes made by the class library (a save in the making), 1 byte each instead of a whole `Value`: it becomes
+    /// `Arr` when something writes to it ([`Ext::unpack`]).
+    Bytes(Vec<u8>),
     List(Vec<Value>),
     Dict(Dict),
     SB(String),
     Delegate(Vec<Deleg>),
     /// Native engine data (components, textures...).
     Native(Box<dyn Any>),
+}
+
+impl Ext {
+    pub fn unpack(&mut self) {
+        if let Ext::Bytes(b) = self {
+            *self = Ext::Arr(b.iter().map(|x| Value::I32(*x as i32)).collect());
+        }
+    }
 }
 
 #[derive(Clone)]

@@ -5,6 +5,7 @@
 use crate::nrbf::*;
 use crate::program::Ty;
 use crate::value::*;
+use crate::vm::FxMap;
 use crate::Vm;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -240,8 +241,10 @@ struct W {
     libs: HashMap<String, i32>,
     libs_written: HashSet<i32>,
     meta: HashMap<String, i32>,
-    ids: HashMap<usize, i32>,
-    strs: HashMap<usize, i32>,
+    ids: FxMap<usize, i32>,
+    strs: FxMap<usize, i32>,
+    /// serialized fields of each class met: slot and declaration
+    fields: FxMap<u32, Rc<Vec<(usize, Decl)>>>,
     queue: VecDeque<(Value, Decl, i32)>,
     /// every queued object stays alive until the end: ids are keyed by address, which must not be reused
     keep: Vec<Value>,
@@ -409,7 +412,7 @@ fn write_slot(vm: &mut Vm, w: &mut W, d: &Decl, v: &Value) -> R<()> {
             let tid = *id;
             let name = stream_name(&vm.types[tid as usize].name);
             let oid = w.id();
-            write_class(vm, w, &name, ASM_GAME, -oid, vec![("value__".to_string(), Decl::Prim(8), Value::I32(v.as_i32()))])
+            write_class(vm, w, &name, ASM_GAME, -oid, &|_| vec!["value__".to_string()], &[(&Decl::Prim(8), Value::I32(v.as_i32()))])
         }
         Decl::Native(n) => {
             // a struct field that was never assigned holds no value yet: serialize the default value
@@ -426,16 +429,16 @@ fn write_slot(vm: &mut Vm, w: &mut W, d: &Decl, v: &Value) -> R<()> {
             };
             let Value::Struct(s) = &v else { return fail(vm, "native struct expected") };
             let tid = s.ty;
-            let names = vm.types[tid as usize].fields.clone();
             let tys = vm.types[tid as usize].field_tys.clone();
-            let mut members = vec![];
+            let mut decls = vec![];
             for (i, f) in s.f.iter().enumerate() {
                 let Some(p) = tys.get(i).and_then(prim_of) else { return fail(vm, "native struct with non-primitive field") };
-                members.push((names[i].clone(), Decl::Prim(p), f.clone()));
+                decls.push((Decl::Prim(p), f.clone()));
             }
+            let members: Vec<_> = decls.iter().map(|(d, f)| (d, f.clone())).collect();
             let oid = w.id();
             let name = stream_name(n);
-            write_class(vm, w, &name, asm_of_native(n), -oid, members)
+            write_class(vm, w, &name, asm_of_native(n), -oid, &|vm| vm.types[tid as usize].fields.clone(), &members)
         }
         Decl::Class(_) | Decl::List(_) | Decl::Arr(_) => match ptr_key(&v) {
             None => {
@@ -487,8 +490,9 @@ fn write_string(vm: &mut Vm, w: &mut W, v: &Value) -> R<()> {
     Ok(())
 }
 
-/// Class record (full definition the first time, `ClassWithId` afterwards) followed by the member values.
-fn write_class(vm: &mut Vm, w: &mut W, name: &str, asm: &str, id: i32, members: Vec<(String, Decl, Value)>) -> R<()> {
+/// Class record (full definition the first time, `ClassWithId` afterwards) followed by the member values. `names` gives the
+/// members' names, needed once per class.
+fn write_class(vm: &mut Vm, w: &mut W, name: &str, asm: &str, id: i32, names: &dyn Fn(&Vm) -> Vec<String>, members: &[(&Decl, Value)]) -> R<()> {
     let sys = asm == ASM_CORLIB;
     if let Some(mid) = w.meta.get(name).copied() {
         w.out.push(1);
@@ -496,7 +500,7 @@ fn write_class(vm: &mut Vm, w: &mut W, name: &str, asm: &str, id: i32, members: 
         w.i32(mid);
     } else {
         let lib = if sys { None } else { Some(w.lib(asm)) };
-        let infos: Vec<(u8, Add)> = members.iter().map(|(_, d, _)| bt_add(vm, w, d)).collect();
+        let infos: Vec<(u8, Add)> = members.iter().map(|(d, _)| bt_add(vm, w, d)).collect();
         // every library mentioned by the class (its own, then those of its member types) is announced first
         let mut mentioned: Vec<i32> = lib.into_iter().collect();
         for (_, a) in &infos {
@@ -511,8 +515,8 @@ fn write_class(vm: &mut Vm, w: &mut W, name: &str, asm: &str, id: i32, members: 
         w.i32(id);
         w.lps(name);
         w.i32(members.len() as i32);
-        for (n, _, _) in &members {
-            w.lps(n);
+        for n in names(vm) {
+            w.lps(&n);
         }
         for (b, _) in &infos {
             w.out.push(*b);
@@ -533,7 +537,7 @@ fn write_class(vm: &mut Vm, w: &mut W, name: &str, asm: &str, id: i32, members: 
         }
         w.meta.insert(name.to_string(), id);
     }
-    for (_, d, v) in &members {
+    for (d, v) in members {
         write_slot(vm, w, d, v)?;
     }
     Ok(())
@@ -550,20 +554,24 @@ fn write_queued(vm: &mut Vm, w: &mut W, v: &Value, d: &Decl, id: i32) -> R<()> {
                 return fail(vm, &format!("type not serializable: {}", vm.types[rt as usize].name));
             }
             let name = stream_name(&vm.types[rt as usize].name);
-            let names = vm.types[rt as usize].fields.clone();
-            let tys = vm.types[rt as usize].field_tys.clone();
-            let elems = vm.types[rt as usize].field_elems.clone();
-            let skip = vm.types[rt as usize].field_skip.clone();
-            let vals: Vec<Value> = o.f.borrow().clone();
-            let mut members = vec![];
-            for i in 0..names.len() {
-                if skip.get(i).copied().unwrap_or(false) {
-                    continue;
+            let fields = match w.fields.get(&rt) {
+                Some(f) => f.clone(),
+                None => {
+                    let tys = vm.types[rt as usize].field_tys.clone();
+                    let elems = vm.types[rt as usize].field_elems.clone();
+                    let skip = vm.types[rt as usize].field_skip.clone();
+                    let mut fields = vec![];
+                    for (i, ty) in tys.iter().enumerate().filter(|(i, _)| !skip.get(*i).copied().unwrap_or(false)) {
+                        fields.push((i, decl_of(vm, ty, elems.get(i).and_then(|e| e.as_ref()))?));
+                    }
+                    let fields = Rc::new(fields);
+                    w.fields.insert(rt, fields.clone());
+                    fields
                 }
-                let d = decl_of(vm, &tys[i], elems.get(i).and_then(|e| e.as_ref()))?;
-                members.push((names[i].clone(), d, vals[i].clone()));
-            }
-            write_class(vm, w, &name, ASM_GAME, id, members)
+            };
+            let members: Vec<_> = { let vals = o.f.borrow(); fields.iter().map(|(i, d)| (d, vals[*i].clone())).collect() };
+            let names = |vm: &Vm| fields.iter().map(|(i, _)| vm.types[rt as usize].fields[*i].clone()).collect();
+            write_class(vm, w, &name, ASM_GAME, id, &names, &members)
         }
         Decl::List(e) => {
             let Value::Obj(o) = v else { return fail(vm, "list expected") };
@@ -572,16 +580,15 @@ fn write_queued(vm: &mut Vm, w: &mut W, v: &Value, d: &Decl, id: i32) -> R<()> {
                 _ => return fail(vm, "list expected"),
             };
             let name = format!("{LIST}[[{}]]", type_label(vm, e));
-            let arr = crate::bcl_core::new_array(vm, items.clone());
-            let members = vec![
-                ("_items".to_string(), Decl::Arr(e.clone()), arr),
-                ("_size".to_string(), Decl::Prim(8), Value::I32(items.len() as i32)),
-                ("_version".to_string(), Decl::Prim(8), Value::I32(items.len() as i32)),
-            ];
-            write_class(vm, w, &name, ASM_CORLIB, id, members)
+            let size = Value::I32(items.len() as i32);
+            let arr = crate::bcl_core::new_array(vm, items);
+            let items = Decl::Arr(e.clone());
+            let names = |_: &Vm| ["_items", "_size", "_version"].map(String::from).to_vec();
+            write_class(vm, w, &name, ASM_CORLIB, id, &names, &[(&items, arr), (&Decl::Prim(8), size.clone()), (&Decl::Prim(8), size)])
         }
         Decl::Arr(e) => {
             let Value::Obj(o) = v else { return fail(vm, "array expected") };
+            o.x.borrow_mut().unpack();
             let items = match &*o.x.borrow() {
                 Ext::Arr(a) => a.clone(),
                 _ => return fail(vm, "array expected"),
@@ -647,7 +654,7 @@ fn write_queued(vm: &mut Vm, w: &mut W, v: &Value, d: &Decl, id: i32) -> R<()> {
 /// `BinaryFormatter.Serialize`: engine value (a `PlayerData` / `SaveData` instance) -> stream bytes.
 pub fn serialize(vm: &mut Vm, root: &Value) -> R<Vec<u8>> {
     let Value::Obj(o) = root else { return fail(vm, "cannot serialize this value") };
-    let mut w = W { out: vec![], next: 1, libs: HashMap::new(), libs_written: HashSet::new(), meta: HashMap::new(), ids: HashMap::new(), strs: HashMap::new(), queue: VecDeque::new(), keep: vec![] };
+    let mut w = W { out: vec![], next: 1, libs: HashMap::new(), libs_written: HashSet::new(), meta: HashMap::new(), ids: FxMap::default(), strs: FxMap::default(), fields: FxMap::default(), queue: VecDeque::new(), keep: vec![] };
     // header: root id 1, header id -1, version 1.0
     w.out.push(0);
     w.i32(1);

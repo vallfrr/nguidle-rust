@@ -57,11 +57,19 @@ pub fn kvp(vm: &mut Vm, k: Value, v: Value) -> Value {
 /// Bytes of a byte[] (or list) without cloning the element vector first; same result as mapping `iter_values`.
 pub fn bytes_of_value(vm: &mut Vm, v: &Value) -> R<Vec<u8>> {
     if let Value::Obj(o) = v {
-        if let Ext::Arr(a) | Ext::List(a) = &*o.x.borrow() {
-            return Ok(a.iter().map(|x| x.as_i32() as u8).collect());
+        match &*o.x.borrow() {
+            Ext::Bytes(b) => return Ok(b.clone()),
+            Ext::Arr(a) | Ext::List(a) => return Ok(a.iter().map(|x| x.as_i32() as u8).collect()),
+            _ => {}
         }
     }
     Ok(iter_values(vm, v)?.iter().map(|x| x.as_i32() as u8).collect())
+}
+
+/// An array of bytes, kept as bytes ([`Ext::Bytes`]).
+pub fn byte_array(vm: &mut Vm, b: Vec<u8>) -> Value {
+    let id = vm.type_id("System.Array");
+    Value::Obj(Obj::new(id, 0, Ext::Bytes(b)))
 }
 
 /// Content of a collection (array, list, dictionary, user enumerator).
@@ -88,6 +96,7 @@ pub fn iter_values(vm: &mut Vm, v: &Value) -> R<Vec<Value>> {
             }
             let direct = match &*o.x.borrow() {
                 Ext::Arr(a) | Ext::List(a) => Some(a.clone()),
+                Ext::Bytes(b) => Some(b.iter().map(|x| Value::I32(*x as i32)).collect()),
                 Ext::Dict(d) => Some(d.iter().map(|(k, v)| (k.clone(), v.clone())).flat_map(|(k, v)| [k, v]).collect::<Vec<_>>()),
                 _ => None,
             };
@@ -155,10 +164,14 @@ macro_rules! with_vec {
     ($vm:expr, $v:expr, $f:expr) => {{
         let t = $vm.deref($v.clone());
         match &t {
-            Value::Obj(o) => match &mut *o.x.borrow_mut() {
-                Ext::List(l) | Ext::Arr(l) => Ok($f(l)),
-                _ => $vm.throw("System.InvalidProgramException", "not a list"),
-            },
+            Value::Obj(o) => {
+                let x = &mut *o.x.borrow_mut();
+                x.unpack();
+                match x {
+                    Ext::List(l) | Ext::Arr(l) => Ok($f(l)),
+                    _ => $vm.throw("System.InvalidProgramException", "not a list"),
+                }
+            }
             _ => $vm.throw("System.NullReferenceException", "liste null"),
         }
     }};
@@ -564,19 +577,21 @@ pub fn lookup(key: &str) -> Option<NativeFn> {
 
 pub fn b64_enc(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut o = String::new();
+    let mut o = Vec::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {
         let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        o.push(T[(n >> 18) as usize & 63] as char);
-        o.push(T[(n >> 12) as usize & 63] as char);
-        o.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        o.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        o.extend_from_slice(&[
+            T[(n >> 18) as usize & 63],
+            T[(n >> 12) as usize & 63],
+            if c.len() > 1 { T[(n >> 6) as usize & 63] } else { b'=' },
+            if c.len() > 2 { T[n as usize & 63] } else { b'=' },
+        ]);
     }
-    o
+    String::from_utf8(o).unwrap_or_default()
 }
 
 pub fn b64_dec(s: &str) -> Vec<u8> {
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let mut buf = 0u32;
     let mut bits = 0;
     for c in s.bytes() {
