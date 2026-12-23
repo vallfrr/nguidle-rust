@@ -1175,6 +1175,10 @@ impl DesktopLayout {
                     self.frameless.insert(key);
                 }
             }
+            // the description stays clear of its scrollbar
+            if let Some((text, tx)) = self.named(&menu, mx, "Challenge Info Text") {
+                self.slide(&text, tx, [-4.0, 0.0]);
+            }
             for bolt in ["Middle Bolt (2)", "Middle Bolt (3)"] {
                 if let Some((node, at)) = self.named(&menu, mx, bolt) {
                     self.banish(&node, at);
@@ -1586,7 +1590,8 @@ impl DesktopLayout {
                 } else {
                     // the scrolled part ends at the frame's inner edge; its bar sits in the frame line, at the far right
                     let inset = if has_frame { FRAME_LINE } else { 0.0 };
-                    let bar_right = (x1 - 2.0).min(self.width() - 3.0);
+                    // (without a frame the text goes to the edge: the bar moves off it)
+                    let bar_right = (x1 + if has_frame { -2.0 } else { 12.0 }).min(self.width() - 3.0);
                     let bar = [bar_right - 8.0, (start + 4.0).max(t + 14.0), bar_right, e - 14.0];
                     // only the top and bottom take the frame's inset: the game's own texts start at the viewport's left edge
                     (bar, [x0, start.max(t + inset), (x1 - inset).min(self.width() - inset), e - inset])

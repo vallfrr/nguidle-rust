@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fix: in console mode, the texts of Challenges and Learn no longer run under their scrollbar.
 - Fix: in console mode, the number pad also opens on amounts of a thousand and more ("50,000", "4.600 Million", "4.600E+006"); they opened the console's own keyboard. It shows them with separators.
 - Fix: in console mode, the Loadouts page was drawn over the bag instead of hiding it.
 - A cut or damaged data archive is refused instead of asking for the memory it claims to need, and a long text given to the console's keyboard is no longer cut in the middle of a letter.
