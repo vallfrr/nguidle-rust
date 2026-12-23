@@ -531,7 +531,7 @@ pub(crate) fn lost(vm: &mut Vm) -> bool {
     let go = vm.eng.focus.clone();
     let Some((x, y)) = pointer(vm) else { return true };
     let hit = raycast(vm, [x, y]);
-    !within(&hit, &go) && !within(&go, &hit)
+    !within(&hit, &go) && !within(&go, &hit) || vm.eng.console.is_some() && !shows_something(&go, 3)
 }
 
 /// The control nearest to a place.
