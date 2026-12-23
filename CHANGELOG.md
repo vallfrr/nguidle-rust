@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fix: in console mode at the 100 % text size, the last column of the bag lay over the others and two items hung under the grid.
 - Published files carry a signed proof of where they were built (`gh attestation verify <file> --repo vallfrr/nguidle-rust`).
 
 ## [0.12.26] - 2026-12-23
