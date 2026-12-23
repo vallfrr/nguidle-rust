@@ -600,8 +600,9 @@ impl DesktopLayout {
         if let Some(panel) = crate::save_slots::steam_achievements_panel(vm) {
             let left = self.content_left();
             let at = horizontal(xf(vm, &panel), left, right - left);
-            page.push((panel, at));
+            page.push((panel.clone(), at));
             self.fit(vm, &page, v, &views, false, false);
+            self.even_rows(&panel, at, "Achievement Grid");
         } else if v >= 599.5 || !self.fit_settings_columns(vm, &page, v) {
             self.fit(vm, &page, v, &views, true, false);
         }
@@ -860,6 +861,22 @@ impl DesktopLayout {
             let at = self.now(&n, &gx)?;
             (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && self.shown(at)).then_some((n, at))
         }).collect()
+    }
+
+    /// Spreads a fitted grid's rows evenly between the first and the last: the texts beside it do not shift them.
+    fn even_rows(&mut self, tr: &Value, x: Xf, name: &str) {
+        let Some((grid, gx)) = self.named(tr, x, name) else { return };
+        let cells = self.cells(&grid, gx);
+        let mut tops: Vec<f32> = cells.iter().map(|(_, x)| vertical_bounds(*x).0).collect();
+        tops.sort_by(f32::total_cmp);
+        tops.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        let Some((&first, &last)) = tops.first().zip(tops.last()) else { return };
+        for (cell, at) in cells {
+            let top = vertical_bounds(at).0;
+            let row = tops.iter().filter(|t| **t < top - 1.0).count();
+            let want = first + (last - first) * row as f32 / (tops.len() - 1).max(1) as f32;
+            self.slide(&cell, at, [0.0, top - want]);
+        }
     }
 
     /// The top of the highest visible child.
