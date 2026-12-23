@@ -361,7 +361,8 @@ impl DesktopLayout {
             epochs: crate::unity::layout_epochs(),
             view: [self.width.to_bits(), self.console_view_h.to_bits()],
             console: [self.console, self.console_hold],
-            pans: self.pans.iter().map(|(k, pan)| (*k, pan.to_bits())).collect(),
+            // a region at its top is the same as one never scrolled
+            pans: self.pans.iter().filter(|(_, pan)| **pan != 0.0).map(|(k, pan)| (*k, pan.to_bits())).collect(),
             slots: [key(panel), key(shade), key(crate::save_slots::steam_achievements_panel(vm))],
         }
     }
