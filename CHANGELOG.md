@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- On the console, titles and texts no longer touch the frame lines: Welcome Back, Inventory, Gold Diggers, Beards, Cooking, Daily Spin, Bottomless Pit, Settings and the stats column have room around them.
 - A long text in a small window costs less: only its visible letters are drawn (Welcome Back after a long absence).
 - On the console, the Bottomless Pit no longer holds the game for a quarter of a second when it opens.
 
