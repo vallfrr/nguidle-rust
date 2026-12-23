@@ -73,9 +73,30 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             let mut renderer = crate::render::Renderer::new(0, 0);
             for menu in bound(1, 0)..=bound(2, 57) {
                 lay_out(vm, &mut renderer, menu);
-                for line in crate::focus::moves(vm) {
+                let lines = crate::focus::moves(vm);
+                for line in &lines {
                     println!("[moves] {menu}|{line}");
                 }
+                // the same moves by the path a controller takes: it must answer the same
+                let controls = crate::focus::collect(vm);
+                let pans = vm.eng.desktop_layout.pans.clone();
+                for (f, line) in controls.iter().zip(&lines) {
+                    let to: Vec<i32> = line.split('|').nth(4).unwrap_or("").split(',').filter_map(|n| n.parse().ok()).collect();
+                    for (dir, expected) in ['u', 'd', 'l', 'r'].into_iter().zip(to) {
+                        let Some(mut console) = vm.eng.console.take() else { break };
+                        console.forget_move();
+                        crate::focus::select_control(vm, &f.go);
+                        console.input(vm, crate::console_mode::Pad::Dir(dir));
+                        vm.eng.console = Some(console);
+                        let got = controls.iter().position(|c| crate::unity::same(&c.go, &vm.eng.focus)).map_or(-1, |n| n as i32);
+                        let from = controls.iter().position(|c| crate::unity::same(&c.go, &f.go)).map_or(-1, |n| n as i32);
+                        if got != expected && !(expected == -1 && got == from) {
+                            println!("[moves] real {menu}|{from}|{dir}|{expected}|{got}");
+                        }
+                        vm.eng.desktop_layout.pans = pans.clone();
+                    }
+                }
+                crate::focus::clear(vm);
             }
             continue;
         }

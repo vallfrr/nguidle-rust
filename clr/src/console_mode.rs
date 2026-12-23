@@ -1017,6 +1017,11 @@ impl Console {
     }
 
     /// Applies a controller input; returns the click to perform, if any.
+    /// Forgets the last move, whose opposite would go back (tests).
+    pub(crate) fn forget_move(&mut self) {
+        self.came = None;
+    }
+
     pub fn input(&mut self, vm: &mut Vm, pad: Pad) -> Option<Click> {
         if matches!(pad, Pad::Activate | Pad::Secondary | Pad::Shortcut(_)) {
             self.acted = Some(vm.eng.time);
