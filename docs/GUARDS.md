@@ -35,6 +35,7 @@ The interpreter identifies the following game methods in `clr/src/program.rs` an
 | 29 | EquipmentDisplay.updateDisplay | Called by a part of updateInventory while the Inventory page is open: the list of statistics is written again after each piece drawn. The one written at the end is kept. Covered by the same tests, which compare the list shown. |
 | 30 | Character.totalAdvHPRegen | Reuse Titan eligibility calculation within the scoped fight, like 5 and 6. Covered by the Titan test. |
 | 31 | InventoryController.attackBonus, defenseBonus | Native fast path with fallback: the sum of 21 over the attack or the defense of the items. Covered with 20 and 21 by `inventory_bonus_shortcuts_match_interpreter_for_all_types`. |
+| 32 | WishesController.wishEffect, ItopodPerkController.perkEffect, BeastQuestPerkController.quirkEffect | Native fast path with fallback. Covered for every wish, perk and quirk in the three difficulties by `level_effects_match_the_interpreter_for_every_wish_perk_and_quirk`. |
 
 The named tests use prepared game data and a suitable save. They compare specific scenarios and do not prove that all possible inputs behave identically. Guard 1 was removed because the skipped updates changed the stored UI state. The remaining guards need broader evidence.
 

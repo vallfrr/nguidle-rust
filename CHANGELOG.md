@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- A late save runs a sixth lighter: the power, toughness and regeneration of a fight are counted once for all the Titans, and the attack and defense of the equipment are added up directly. On the Vita, a save in Sadistic fell about 10 % behind real time while pages were opened one after the other; it now keeps up.
+- A late save runs up to a third lighter: the power, toughness and regeneration of a fight are counted once for all the Titans, and the attack and defense of the equipment and the effects of the wishes, perks and quirks are computed directly. On the Vita, a save in Sadistic fell about 10 % behind real time while pages were opened one after the other; it now keeps up.
 
 ## [0.12.27] - 2026-12-23
 

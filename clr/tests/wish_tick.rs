@@ -347,6 +347,38 @@ fn inventory_bonus_shortcuts_match_interpreter_for_all_types() {
 }
 
 #[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn level_effects_match_the_interpreter_for_every_wish_perk_and_quirk() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let mut vm = late_game(&dll, &assets, &save);
+    for (class, name) in [("WishesController", "wishEffect"), ("ItopodPerkController", "perkEffect"), ("BeastQuestPerkController", "quirkEffect")] {
+        let controller = vm.eng.user_comps.iter().find_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == class).cloned()).unwrap();
+        let character = member(&vm, &controller, "character");
+        let settings = member(&vm, &character, "settings");
+        let slot = field(&vm, &settings, "rebirthDifficulty");
+        let method = vm.find_method(controller.ty, name, 2).unwrap();
+        assert_eq!(vm.prog.methods[method as usize].guard, 32);
+        let mut above_one = 0;
+        for difficulty in 0..3 {
+            settings.f.borrow_mut()[slot] = Value::I32(difficulty);
+            // past the last one, both answer with the same exception
+            for id in -1..260 {
+                let [native, interpreted] = [32, 0].map(|guard| {
+                    Rc::get_mut(&mut vm.prog).unwrap().methods[method as usize].guard = guard;
+                    vm.invoke(method, [Value::Obj(controller.clone()), Value::I32(id)]).ok().map(|value| value.as_f32().to_bits())
+                });
+                assert_eq!(native, interpreted, "{name} {id}, difficulty {difficulty}");
+                above_one += usize::from(native.is_some_and(|value| f32::from_bits(value) > 1.0));
+            }
+        }
+        println!("{name}: {above_one} above 1");
+        Rc::get_mut(&mut vm.prog).unwrap().methods[method as usize].guard = 32;
+    }
+}
+
+#[test]
 #[ignore = "requires assets and a save from the verified installation"]
 fn enum_labels_use_member_names_through_constrained_calls() {
     // `constrained. T callvirt Object::ToString` on an enum gives the member name, as the CLI boxes the value first:
