@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, the Bottomless Pit no longer holds the game for a quarter of a second when it opens.
+
 ## [0.12.31] - 2026-12-23
 
 - With hacks, augments, blood magic, wishes and NGU all at work, a late game is up to 40 % lighter.

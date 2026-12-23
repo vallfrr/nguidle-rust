@@ -391,7 +391,6 @@ impl Vm {
         Some(text)
     }
 
-    /// `AllItemListController.updateEquipmentBonus`: counts the items found and maxed, then shows the totals with the game's code.
     /// `levelUp` of a basic training away from its page: one level, and one more for each of three bonuses. Every skill at its
     /// cap does it at each update. The level that unlocks the next skill is left to the game.
     pub(super) fn training_level_up(&self, base: usize) -> Option<Value> {
@@ -460,6 +459,7 @@ impl Vm {
         Some(Value::Null)
     }
 
+    /// `AllItemListController.updateEquipmentBonus`: counts the items found and maxed, then shows the totals with the game's code.
     pub(super) fn count_items(&mut self, base: usize) -> Option<Value> {
         let f = self.item_text_fields?;
         let [character, found, maxed, item_list, dropped, maxxed] = f.count;
