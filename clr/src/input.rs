@@ -778,6 +778,20 @@ impl Vm {
         crate::unity_api::slider_visuals(self, sb);
     }
 
+    /// The game places a list by its bar (at the top, for each new text): the rows the console scrolls itself start over.
+    pub fn forget_pan(&mut self, sb: &Value) {
+        if self.eng.desktop_layout.pans.is_empty() { return; }
+        let view = self.eng.scrollrects.iter().find_map(|sr| with_comp(sr, |k| match &k.k {
+            CK::ScrollRect { viewport, vscroll, .. } if same(vscroll, sb) => Some((viewport.clone(), k.go.clone())),
+            _ => None,
+        }).flatten());
+        let Some((viewport, go)) = view else { return };
+        let node = if viewport.is_null() { with_go(&go, |g| g.transform.clone()).unwrap_or_default() } else { viewport };
+        if crate::desktop_layout::id(&node).and_then(|k| self.eng.desktop_layout.pans.remove(&k)).is_some_and(|pan| pan != 0.0) {
+            mark_dirty(&node);
+        }
+    }
+
     /// A scroll bar changed (game code): repositions the associated ScrollRect.
     pub fn scrollbar_moved(&mut self, sb: &Value) {
         let rects = self.eng.scrollrects.clone();

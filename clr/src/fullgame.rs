@@ -499,6 +499,20 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     }
     r.check("lists open at their top and stop at their end",
         ends.iter().all(|(top, end)| top.is_some_and(|t| t.0 < 0.5) && end.is_some_and(|e| e.0 <= e.1 + 0.5)), format!("{ends:?}"));
+    // a text longer than the page scrolls, and the next tab starts at its top again
+    let tab = |vm: &mut Vm, name: &str| {
+        steps(vm, &["menu,43", &format!("click,{name}")]);
+        frames(vm, 4);
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        panned(vm)
+    };
+    let top = tab(vm, "Adventure Stats");
+    pad(vm, Pad::Scroll(0.0, 5000.0));
+    let end = panned(vm);
+    let next = tab(vm, "Wandoos");
+    r.check("a long text scrolls and a new tab opens at its top", top < 0.5 && end > 100.0 && next < 0.5, format!("{top} -> {end}, then {next}"));
     // every control of every menu can be reached with the d-pad from the first one
     let (mut total, mut lost, mut held) = (0, vec![], vec![]);
     for menu in 0..58 {

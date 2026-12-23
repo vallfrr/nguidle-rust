@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - On the console, the rows of the Steam achievements are evenly spaced.
+- On the console, a text longer than the page scrolls to its end (Stat Breakdowns, Adventure Stats), and each tab of a page opens at its top.
 
 ## [0.12.32] - 2026-12-23
 
