@@ -79,6 +79,12 @@ pub fn require_player(data: &Path) -> Result<PathBuf> {
     Ok(player)
 }
 
+fn existing(folder: &Path) -> Result<PathBuf> {
+    folder
+        .canonicalize()
+        .map_err(|_| format!("This folder does not exist: {}", folder.display()).into())
+}
+
 fn outside(game: &Path, output: &Path) -> Result<()> {
     let game = game.canonicalize()?;
     let parent = output
@@ -118,7 +124,7 @@ fn fresh(path: &Path) -> Result<PathBuf> {
 /// and the prepared files in `data/`, made from that copy. Saves in `saves/`
 /// are never touched.
 pub fn prepare_pc(source: &Path, root: &Path, progress: &mut dyn FnMut(&str)) -> Result<Report> {
-    let source = source.canonicalize()?;
+    let source = existing(source)?;
     progress("Checking the game files...");
     verified_game(&source)?;
     outside(&source, root)?;
@@ -159,7 +165,7 @@ pub fn prepare_vita(
     icons: Option<&Path>,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Report> {
-    let source = source.canonicalize()?;
+    let source = existing(source)?;
     progress("Checking the game files...");
     let data = verified_game(&source)?;
     outside(&source, output)?;
@@ -209,7 +215,7 @@ pub fn prepare_vita(
 /// Prepares the data in `output` without copying the game: the folder a port or a developer
 /// uses, with `Assembly-CSharp.dll` copied in. The original folder is only read.
 pub fn export_data(source: &Path, output: &Path, progress: &mut dyn FnMut(&str)) -> Result<Report> {
-    let source = source.canonicalize()?;
+    let source = existing(source)?;
     progress("Checking the game files...");
     let data = verified_game(&source)?;
     outside(&source, output)?;
@@ -264,7 +270,7 @@ fn snapshot_files(data: &Path, destination: &Path, names: &[String]) -> Result<(
 /// like the game folder (kept when it is still intact) and `output/assets` the prepared data
 /// made from that copy. `source` is the game folder.
 pub fn prepare_web(source: &Path, output: &Path, progress: &mut dyn FnMut(&str)) -> Result<Report> {
-    let source = source.canonicalize()?;
+    let source = existing(source)?;
     progress("Checking the game files...");
     let data = data_dir(&source)?;
     require_player(&data)?;
@@ -307,6 +313,8 @@ mod tests {
         assert!(export_data(dir.path(), &out, &mut |_| {}).is_err());
         assert!(prepare_web(dir.path(), &out, &mut |_| {}).is_err());
         assert!(!out.join("assets").exists());
+        let error = export_data(&dir.path().join("lost"), &out, &mut |_| {}).err().unwrap();
+        assert!(error.to_string().starts_with("This folder does not exist"));
     }
 
     #[test]
