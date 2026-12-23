@@ -79,6 +79,43 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             }
             continue;
         }
+        if p[0] == "marked" {
+            // marked[,from,to]: for every menu, the controls whose selection does not show (console mode, 960 x 544)
+            let bound = |i: usize, default: i32| p.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
+            let (mut seen, mut bad) = (0, 0);
+            let mut renderer = crate::render::Renderer::new(960, 544);
+            for menu in bound(1, 0)..=bound(2, 57) {
+                lay_out(vm, &mut renderer, menu);
+                let scale = crate::console_mode::fit_screen(vm, 960.0, 544.0).0;
+                let mut picture = |vm: &mut Vm| {
+                    renderer.render(vm, scale, 0.0, 0.0);
+                    renderer.fb.clone()
+                };
+                let controls = crate::focus::collect(vm);
+                crate::focus::clear(vm);
+                let plain = picture(vm);
+                for f in controls {
+                    crate::focus::select_control(vm, &f.go);
+                    let shown = picture(vm);
+                    let [x0, y0, x1, y1] = f.rect.map(|v| (v * scale).max(0.0) as usize);
+                    let (mut changed, mut all) = (0, 0);
+                    for y in y0..y1.min(544) {
+                        for x in x0..x1.min(960) {
+                            let i = (y * 960 + x) * 4;
+                            all += 1;
+                            changed += ((0..3).map(|c| shown[i + c].abs_diff(plain[i + c]) as i32).sum::<i32>() > 45) as i32;
+                        }
+                    }
+                    seen += 1;
+                    if changed * 25 < all {
+                        println!("[marked] menu {menu}: {} {:?} {:?}: {changed} of {all} pixels", f.kind, f.label.chars().take(24).collect::<String>(), f.rect);
+                        bad += 1;
+                    }
+                }
+            }
+            println!("[marked] {bad} of {seen} selections do not show");
+            continue;
+        }
         if p[0] == "press" {
             // press[,from,to]: presses cross on every control of every menu (console mode). Reports the presses that land on another
             // control, raise an exception, or leave a screen without a way out.
