@@ -82,6 +82,7 @@ pub struct Vm {
     effective_boss_fields: Option<[(u32, usize); 3]>,
     augment_cost_fields: Option<offline_augments::AugmentCostFields>,
     equip_spec_fields: Option<EquipSpecFields>,
+    level_effect_fields: Option<LevelEffectFields>,
     item_text_fields: Option<ItemTextFields>,
 }
 
@@ -132,6 +133,7 @@ impl Vm {
             effective_boss_fields: None,
             augment_cost_fields: None,
             equip_spec_fields: None,
+            level_effect_fields: None,
             item_text_fields: None,
             prof: if std::env::var("CLR_PROF").is_ok() { Some(HashMap::new()) } else { None },
             prof_child: 0,
@@ -152,6 +154,7 @@ impl Vm {
             field_ref(&vm, "PlayerSettings", "rebirthDifficulty")?,
         ]))();
         vm.equip_spec_fields = EquipSpecFields::resolve(&vm);
+        vm.level_effect_fields = LevelEffectFields::resolve(&vm);
         vm.item_text_fields = ItemTextFields::resolve(&vm);
         vm.augment_cost_fields = offline_augments::AugmentCostFields::resolve(&vm);
         vm
@@ -532,6 +535,7 @@ impl Vm {
                 20 => self.native_equip_spec_bonus(base),
                 21 => self.native_spec_bonus(base),
                 31 => self.native_stat_bonus(base, mi.name == "attackBonus"),
+                32 => self.level_effect(base),
                 22 if self.eng.live_augment_costs => self.offline_augments(base),
                 26 => self.unseen_item_text(base),
                 27 => self.count_items(base),
@@ -1056,15 +1060,15 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=31) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=32) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 33] = [const { std::sync::atomic::AtomicU64::new(0) }; 33];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {
-    static T: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let mask = *T.get_or_init(|| {
-        std::env::var("NGU_GUARD_OFF").unwrap_or_default().split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |m, n| m | 1 << n)
+        std::env::var("NGU_GUARD_OFF").unwrap_or_default().split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 64).fold(0, |m, n| m | 1 << n)
     });
     mask & (1 << id) != 0
 }

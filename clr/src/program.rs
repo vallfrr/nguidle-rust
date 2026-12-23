@@ -319,6 +319,9 @@ impl Program {
                         "totalAdvHPRegen" if typedef_name(&self.res, ti) == "Character" => 30,
                         "attackBonus" | "defenseBonus" if m.signature.parameters.is_empty()
                             && typedef_name(&self.res, ti) == "InventoryController" => 31,
+                        "wishEffect" if typedef_name(&self.res, ti) == "WishesController" => 32,
+                        "perkEffect" if typedef_name(&self.res, ti) == "ItopodPerkController" => 32,
+                        "quirkEffect" if typedef_name(&self.res, ti) == "BeastQuestPerkController" => 32,
                         _ => 0,
                     },
                 });

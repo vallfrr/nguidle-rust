@@ -95,6 +95,53 @@ impl EquipSpecFields {
     }
 }
 
+/// Field slots for the native `wishEffect`, `perkEffect` and `quirkEffect` (guard 32).
+#[derive(Clone, Copy)]
+pub(super) struct LevelEffectFields {
+    settings: (u32, usize),
+    difficulty: (u32, usize),
+    /// WishesController: character, properties; Character.wishes, Wishes.wishes, Wish.level; WishProperties: difficultyRequirement, effectPerLevel
+    wish: [(u32, usize); 7],
+    /// ItopodPerkController: character, perkDifficultyReq, effectPerLevel; Character.adventure, Adventure.itopod, Itopod.perkLevel
+    perk: [(u32, usize); 6],
+    /// BeastQuestPerkController: character, quirkDifficultyReq, effectPerLevel; Character.beastQuest, BeastQuest.quirkLevel
+    quirk: [(u32, usize); 5],
+}
+
+impl LevelEffectFields {
+    pub(super) fn resolve(vm: &Vm) -> Option<Self> {
+        let f = |t, n| field_ref(vm, t, n);
+        Some(Self {
+            settings: f("Character", "settings")?,
+            difficulty: vm.effective_boss_fields?[2],
+            wish: [
+                f("WishesController", "character")?,
+                f("WishesController", "properties")?,
+                f("Character", "wishes")?,
+                f("Wishes", "wishes")?,
+                f("Wish", "level")?,
+                f("WishProperties", "difficultyRequirement")?,
+                f("WishProperties", "effectPerLevel")?,
+            ],
+            perk: [
+                f("ItopodPerkController", "character")?,
+                f("ItopodPerkController", "perkDifficultyReq")?,
+                f("ItopodPerkController", "effectPerLevel")?,
+                f("Character", "adventure")?,
+                f("Adventure", "itopod")?,
+                f("ITOPOD", "perkLevel")?,
+            ],
+            quirk: [
+                f("BeastQuestPerkController", "character")?,
+                f("BeastQuestPerkController", "quirkDifficultyReq")?,
+                f("BeastQuestPerkController", "effectPerLevel")?,
+                f("Character", "beastQuest")?,
+                f("BeastQuest", "quirkLevel")?,
+            ],
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ItemTextFields {
     character: (u32, usize),
@@ -185,6 +232,45 @@ impl Vm {
             let Value::F32(cur) = fields.get(f.stats[usize::from(!attack)].1)? else { return None };
             Some((cur * boss_ratio(boss_id, *required)).floor())
         })
+    }
+
+    /// `wishEffect(id)`, `perkEffect(id)`, `quirkEffect(id)`: 1 + level x effect per level, at least 1, and 1 below the
+    /// difficulty it asks for. A late save asks for more than 200 of them at every step.
+    pub(super) fn level_effect(&self, base: usize) -> Option<Value> {
+        let f = self.level_effect_fields.as_ref()?;
+        let this = self.slots.get(base)?;
+        let Value::I32(id) = *self.slots.get(base + 1)? else { return None };
+        let entry = |list: &Value| -> Option<Value> {
+            let Value::Obj(list) = list else { return None };
+            let list = list.x.try_borrow().ok()?;
+            let Ext::List(items) = &*list else { return None };
+            items.get(usize::try_from(id).ok()?).cloned()
+        };
+        let ty = this.as_obj()?.ty;
+        let (character, required, effect, level);
+        if ty == f.wish[0].0 {
+            character = read_field(this, f.wish[0])?;
+            let properties = entry(&read_field(this, f.wish[1])?)?;
+            (required, effect) = (read_field(&properties, f.wish[5])?, read_field(&properties, f.wish[6])?);
+            level = read_field(&entry(&read_field(&read_field(&character, f.wish[2])?, f.wish[3])?)?, f.wish[4])?;
+        } else if ty == f.perk[0].0 {
+            character = read_field(this, f.perk[0])?;
+            (required, effect) = (entry(&read_field(this, f.perk[1])?)?, entry(&read_field(this, f.perk[2])?)?);
+            level = entry(&read_field(&read_field(&read_field(&character, f.perk[3])?, f.perk[4])?, f.perk[5])?)?;
+        } else {
+            character = read_field(this, f.quirk[0])?;
+            (required, effect) = (entry(&read_field(this, f.quirk[1])?)?, entry(&read_field(this, f.quirk[2])?)?);
+            level = entry(&read_field(&read_field(&character, f.quirk[3])?, f.quirk[4])?)?;
+        }
+        let Value::I32(difficulty) = read_field(&read_field(&character, f.settings)?, f.difficulty)? else { return None };
+        let (Value::I32(required), Value::F32(effect)) = (required, effect) else { return None };
+        let level = match level {
+            Value::I32(level) => level as f32,
+            Value::I64(level) => level as f32,
+            _ => return None,
+        };
+        let value = 1.0 + level * effect;
+        Some(Value::F32(if difficulty < required || value < 1.0 { 1.0 } else { value }))
     }
 
     fn equipped_sum(&mut self, base: usize, item: impl Fn(&EquipSpecFields, i32, &Value) -> Option<f32>) -> Option<Value> {
