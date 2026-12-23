@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, the texts of Learn show their first line whole and stay off the title and the scroll bar, and a label of Settings no longer touches its column's edge.
+
 ## [0.12.33] - 2026-12-23
 
 - On the console, the rows of the Steam achievements are evenly spaced.
