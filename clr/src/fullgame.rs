@@ -301,8 +301,10 @@ fn offline(vm: &mut Vm, r: &mut Report) {
     frames(vm, 1);
     let millis = started.elapsed().as_millis();
     r.check("a year away is applied in under a second", vm.eng.resumed > applied_before && millis < 1000, format!("{millis} ms"));
-    // The game's "You were offline" screen is for opening a save; time away leaves nothing on the screen.
-    r.check("no offline screen after time away", !crate::dev::ui(vm).contains("You were offline"), "screen text checked");
+    // The game's "You were offline" screen is for opening a save; time away is told in a short message.
+    let ui = crate::dev::ui(vm);
+    let (screen, message) = (ui.contains("On To The Game!"), ui.contains("You were offline"));
+    r.check("time away: a message, no offline screen", !screen && message, format!("screen {screen}, message {message}"));
     match previous {
         Some(v) => std::env::set_var("NGU_FIXED_NOW", v),
         None => std::env::remove_var("NGU_FIXED_NOW"),

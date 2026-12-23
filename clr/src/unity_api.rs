@@ -244,6 +244,7 @@ pub(crate) fn save_prefs(vm: &mut Vm) {
 }
 
 pub fn load_prefs(vm: &mut Vm) {
+    crate::host_platform::restore_interrupted(std::path::Path::new(&vm.eng.save_dir));
     let p = format!("{}/prefs.json", vm.eng.save_dir);
     if let Ok(t) = std::fs::read_to_string(p) {
         if let Ok(serde_json::Value::Object(m)) = serde_json::from_str(&t) {

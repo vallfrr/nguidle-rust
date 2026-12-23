@@ -19,3 +19,7 @@ A host calls `Vm::host_frame(counted)` once per display frame (the web, PC and c
 - This goes beyond the original on a running game, which loses the time of a sleep: it is a quality-of-life addition validated by the maintainer for every platform.
 - `just full-game` checks that an hour away gives what the game's offline calculation gives, that ten seconds are ignored and that a year is applied in under a second.
 - Not covered: a game left open for days in a browser that keeps running it in the background (the original does the same, nothing is lost there).
+
+## Update (2026-12-23)
+
+An absence of five minutes or more is announced for five seconds in the game's own message box, with the first sentence of the game's summary ("You were offline for 8:12:00.", "No Offline Progress in a Troll Challenge!"). The screen itself still stays closed, and the message can be read again in the Tooltip Log.

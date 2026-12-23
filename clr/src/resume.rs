@@ -40,6 +40,8 @@ pub fn slipped(last: &mut Option<f64>, now: f64, counted: f64) -> f64 {
 /// A frame's excess up to this is not time away: a heavy step (loading a save takes seconds in a browser), a late frame.
 /// It is the game's own threshold, so what counts is always something the game would call an absence.
 pub const SLIP_MIN: f64 = AWAY_AFTER;
+/// An absence of at least this many seconds is announced to the player.
+const TELL_AFTER: i64 = 300;
 
 impl Vm {
     /// A host calls this once per display frame, before the steps, with the seconds it lets the engine count. The wall
@@ -78,6 +80,19 @@ impl Vm {
         self.eng.away_pending = 0.0;
     }
 
+    /// A long absence is announced for a few seconds with the first sentence of the game's own summary: how long it lasted, or that
+    /// the running challenge gives no offline progress. The message is also in the game's Tooltip Log.
+    fn tell_absence(&mut self, seconds: i64) {
+        if seconds < TELL_AFTER {
+            return;
+        }
+        let summary = crate::dev::get(self, "Character.splashScreen.message");
+        let first = summary.trim_start_matches('"').split(['\n', '\\']).next().unwrap_or("").split(" In that time").next().unwrap_or("").trim();
+        if let Some(tooltip) = crate::save_slots::game_component(self, "HoverTooltip").filter(|_| !first.is_empty()) {
+            let _ = crate::save_slots::game_call(self, &tooltip, "showOverrideTooltip", vec![Value::str(first), Value::F32(5.0)]);
+        }
+    }
+
     /// Applies `seconds` of offline progress to the running game, the way the game does after opening a save:
     /// the game's own `addOfflineProgress` (the "You were offline" screen it opens is closed again), between the two
     /// refreshes of the item stats the game does around it. Returns false when the game is not running.
@@ -106,6 +121,7 @@ impl Vm {
                 eprintln!("[resume] {result}");
             }
         }
+        self.tell_absence(seconds.parse().unwrap_or(0));
         self.eng.resumed += 1;
         crate::elog!("[resume] {seconds} s applied in {:?}", started.elapsed());
         true
