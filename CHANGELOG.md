@@ -5,6 +5,8 @@
 - Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, stays put at the end of a row instead of jumping far up or down, and the opposite direction returns to the control just left.
 - Left stick: it follows the axis it is pushed along. A push to the right slightly off (more than half up or down) went up or down, and a thumb resting near the threshold or the diagonal gave several moves for one.
 - On the Vita, a button that went down or up in the very frame that ended a press was ignored. It is now read on the next frame.
+- Console mode: circle goes back from a page opened by a button, Start or Select (Item List, Achievements, Challenges, Settings...), and the selection returns to the button that led there. It only let go of the selection.
+- Console mode: Rebirth, Spend EXP and Info 'n Stuff take the selection when they are opened from the player column, and Item List, Achievements and the Bestiary open on their first box.
 - Pages open faster (about 40 % less work): the texts of the bag's items, which only its own page shows, are no longer written again at every page change.
 - Fix: with a real controller, part of the console mode's navigation rules did not apply: about 350 of 8,000 moves led elsewhere (from the page to the player column, onto a scrollbar or an invisible control). `moves` now checks the path a controller takes.
 - Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.

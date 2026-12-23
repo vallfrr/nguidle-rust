@@ -275,9 +275,11 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
                 }
                 vm.eng.keys_down.remove(&k.key);
             }
+            // like a host: every frame lays the screen out
             for _ in 0..6 {
                 crate::console_mode::sync(vm);
                 vm.frame(1.0 / 30.0);
+                crate::desktop_layout::rebuild(vm);
             }
             println!("[pad] ... focus {:?}", crate::focus::focused_label(vm));
             if std::env::var("CLR_FOCUSDBG").is_ok() {
