@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.27] - 2026-12-23
+
 - Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, stays put at the end of a row instead of jumping far up or down, and the opposite direction returns to the control just left.
 - Left stick: it follows the axis it is pushed along. A push to the right slightly off (more than half up or down) went up or down, and a thumb resting near the threshold or the diagonal gave several moves for one.
 - On the Vita, a button that went down or up in the very frame that ended a press was ignored. It is now read on the next frame.
