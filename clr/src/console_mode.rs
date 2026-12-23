@@ -468,6 +468,12 @@ pub struct Console {
     /// the tutorial's key sprites as the game made them, put back when the mode goes off
     tutorial_sprites: Vec<((u32, usize), Value)>,
     scrollbar_drag: Option<(usize, f32)>,
+    /// a window took the selection ("Are you sure?", Welcome Back): the control selected before it
+    under: Option<Value>,
+    /// the last move: (control left, control reached, the direction that goes back)
+    came: Option<(Value, Value, char)>,
+    /// what was on screen when the selection was last checked, and the frames since
+    checked: (u32, u8),
     /// the menu column and the player column (root canvases)
     columns: Option<(Value, Value)>,
     /// junction bolts of the root canvas: on the menu column's right edge, and on the player column's sections
@@ -669,6 +675,39 @@ impl Console {
         }
     }
 
+    /// The selection always stands on something cross can press: a window that opens takes it (on its refusal when it asks a
+    /// question), gives it back when it closes, and a button that disappears leaves it to its neighbour.
+    fn keep_selection(&mut self, vm: &mut Vm) {
+        let shown = crate::unity::INPUT_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+        self.checked.1 = self.checked.1.saturating_add(1);
+        let welcome = crate::input::offline_screen_visible(vm) && vm.eng.focus.is_null();
+        if self.checked.1 < 4 || shown == self.checked.0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open() || vm.at_desktop_start() {
+            return;
+        }
+        self.checked = (shown, 0);
+        if vm.eng.focus.is_null() && !welcome || !crate::focus::lost(vm) {
+            return;
+        }
+        let (was, place) = (vm.eng.focus.clone(), vm.eng.focus_rect);
+        if let Some(before) = self.under.take() {
+            crate::focus::select_control(vm, &before);
+            if crate::focus::lost(vm) {
+                if let Some(f) = main_control(vm) {
+                    crate::focus::select_control(vm, &f.go);
+                }
+            }
+            return;
+        }
+        let list = crate::focus::collect(vm);
+        let window = list.iter().find(|f| f.label == "Nah").or_else(|| list.iter().find(|f| f.label.starts_with(WELCOME) || list.len() == 1));
+        if let Some(f) = window {
+            self.under = Some(was);
+            crate::focus::select_control(vm, &f.go);
+        } else if let Some(f) = place.and_then(|r| crate::focus::nearest(&list, &r)) {
+            crate::focus::select_control(vm, &f.go);
+        }
+    }
+
     /// Shows the player column or, while L is held, the menu list in its place; hides the other one.
     pub fn apply(&mut self, vm: &mut Vm) {
         let menu = current_menu(vm);
@@ -681,6 +720,7 @@ impl Console {
         self.tutorial_prompts(vm);
         self.enter_menu(vm);
         self.home_selection(vm);
+        self.keep_selection(vm);
         if self.columns.is_none() {
             self.columns = named_go(vm, "Features Canvas").zip(named_go(vm, "Player Panel Canvas"));
         }
@@ -762,10 +802,7 @@ impl Console {
                 return;
             }
         }
-        let left = vm.eng.desktop_layout.content_left();
-        let main = crate::focus::collect(vm).into_iter().filter(|f| f.rect[0] >= left)
-            .min_by(|a, b| (a.rect[1], a.rect[0]).partial_cmp(&(b.rect[1], b.rect[0])).unwrap_or(std::cmp::Ordering::Equal));
-        if let Some(f) = main {
+        if let Some(f) = main_control(vm) {
             crate::focus::select_control(vm, &f.go);
         }
     }
@@ -948,8 +985,25 @@ impl Console {
         }
         let click = |vm: &mut Vm, button| crate::focus::activation_point(vm).map(|(x, y)| Click { x, y, button, phase: Phase::Full, key: 0 });
         match pad {
+            // nothing selected (circle let go of it): start again from the page's main control
+            Pad::Dir(_) | Pad::Activate if vm.eng.focus.is_null() && !vm.at_desktop_start() && self.carrying.is_none() => {
+                if let Some(f) = main_control(vm) {
+                    crate::focus::select_control(vm, &f.go);
+                    self.follow(vm);
+                }
+                None
+            }
             Pad::Dir(d) => {
                 let before = vm.eng.focus.clone();
+                // the opposite of the last move returns to where it came from, wherever geometry would lead
+                if let Some((from, _, _)) = self.came.take().filter(|(_, to, back)| *back == d && same(to, &before)) {
+                    crate::focus::select_control(vm, &from);
+                    if !crate::focus::lost(vm) {
+                        self.follow(vm);
+                        return None;
+                    }
+                    crate::focus::select_control(vm, &before);
+                }
                 crate::focus::navigate(vm, d);
                 // at the edge of a region that scrolls: scroll it and look again (the next rows were clipped)
                 if matches!(d, 'u' | 'd') && same(&before, &vm.eng.focus) {
@@ -967,6 +1021,10 @@ impl Console {
                     }
                 }
                 self.follow(vm);
+                if !same(&before, &vm.eng.focus) {
+                    let back = match d { 'u' => 'd', 'd' => 'u', 'l' => 'r', _ => 'l' };
+                    self.came = Some((before, vm.eng.focus.clone(), back));
+                }
                 None
             }
             Pad::Activate => {
@@ -978,13 +1036,25 @@ impl Console {
                     self.carrying = Some((x, y));
                     return Some(Click { x, y, button: 0, phase: Phase::Press, key: 0 });
                 }
-                click(vm, 0)
+                let press = click(vm, 0);
+                if crate::focus::focused_label(vm).is_some_and(|l| l.starts_with(WELCOME)) {
+                    // the game's page comes next: start on its main control
+                    crate::focus::clear(vm);
+                    self.entering = Some((current_menu(vm), Value::Null, 4));
+                }
+                press
             }
             Pad::Secondary => click(vm, 1),
             Pad::Back if self.carrying.is_some() => {
                 // circle puts the item back where it was
                 let (x, y) = self.carrying.take()?;
                 Some(Click { x, y, button: 0, phase: Phase::Release, key: 0 })
+            }
+            // in a window that asks a question, circle refuses
+            Pad::Back if self.under.is_some() && crate::focus::focused_label(vm).is_some_and(|l| l == "Nah" || l == "Yeah") => {
+                let refuse = crate::focus::collect(vm).into_iter().find(|f| f.label == "Nah")?;
+                crate::focus::select_control(vm, &refuse.go);
+                click(vm, 0)
             }
             Pad::Back => {
                 if !vm.back_from_desktop_picker() {
@@ -1091,6 +1161,34 @@ fn lists_to_top(vm: &mut Vm, menu: i32) {
             vm.eng.desktop_layout.console = console;
         }
     }
+}
+
+/// Where a page starts when its first useful control in reading order is not the one players come for: menu number, label or
+/// node name.
+const STARTS: &[(i32, &str)] = &[
+    (3, "Idle Mode"), (4, "Slot (1)"), (7, "Blood NUMBER"), (9, "Harvest"), (23, "Rebirth"), (39, "Toggle"), (41, "Slot (1)"), (43, "Attack/Defense"), (48, "START AN AMAZING"), (49, "Slot (1)"), (53, "Controller + Border (1)"), (55, "Pod"),
+];
+/// The button that leaves the Welcome Back screen.
+const WELCOME: &str = "On To The Game";
+/// What a page never starts on when it has anything else: help, ways out, page and filter buttons, toggles of the header.
+const ASIDE: &[&str] = &["WTF do", "Back", "Quit", "Page ", "Clear Filter", "Save Diggers", "Clear Active", "Cap Saved", "Tag Panel", "Bonuses Panel", "Check", "BEAST QUIRKS"];
+
+/// The control a page opened for the first time starts on: the one of `STARTS`, else the first "+", else the first control in
+/// reading order that is not set aside.
+pub(crate) fn main_control(vm: &mut Vm) -> Option<crate::focus::Focusable> {
+    let left = vm.eng.desktop_layout.content_left();
+    let menu = current_menu(vm);
+    let mut page: Vec<_> = crate::focus::collect(vm).into_iter().filter(|f| f.rect[0] + f.rect[2] >= 2.0 * left).collect();
+    page.sort_by(|a, b| (a.rect[1], a.rect[0]).partial_cmp(&(b.rect[1], b.rect[0])).unwrap_or(std::cmp::Ordering::Equal));
+    let named = |f: &crate::focus::Focusable, text: &str| f.label.trim_start_matches("<b>").starts_with(text) || with_go(&f.go, |g| g.name == text).unwrap_or(false);
+    let start = page.iter().position(|f| f.label.starts_with(WELCOME)).or_else(|| STARTS.iter().filter(|(id, _)| *id == menu).find_map(|(_, text)| page.iter().position(|f| named(f, text))))
+        .or_else(|| page.iter().position(|f| f.label == "+"))
+        .or_else(|| page.iter().position(|f| {
+            let label = f.label.trim_start_matches("<b>").trim_start();
+            !ASIDE.iter().any(|text| label.len() >= text.len() && label.is_char_boundary(text.len()) && label[..text.len()].eq_ignore_ascii_case(text))
+        }))
+        .unwrap_or(0);
+    (start < page.len()).then(|| page.swap_remove(start))
 }
 
 /// A new menu starts at its top.

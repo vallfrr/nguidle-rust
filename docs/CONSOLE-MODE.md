@@ -39,6 +39,15 @@ on (host tuning bit 16), Settings page 2 only offers the scale (100 to 120 %, 12
 Sellout Shop button lives in Info 'n Stuff in console mode. In a tutorial the key prompts are the buttons (`tools/glyphs.py`,
 `assets/ui/glyphs`). Checked by `just full-game` (steps "Start and Select" to "controller reach") and by captures at 960 x 544.
 
+Where the selection goes (`focus::neighbour`, `console_mode::main_control`, 2026-12-23):
+- a direction only leads to what really lies that way, first what faces the selected control; up and down take the next row when it is
+  nearer and never leave the page for the player column; the opposite direction returns to the control just left;
+- a page opens on the control players come for (`STARTS`, else the first "+", else the first useful control in reading order);
+- a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button), circle answers "Nah", and the
+  selection goes back to the control it came from. A button that disappears leaves it to its nearest neighbour;
+- `ngu script ... moves` lists where every direction leads on the 58 pages and `tools/pad-moves.py` judges it. On the most complete save
+  the old rule sent 1,090 of 7,700 moves to a control beside the direction; now none.
+
 The console scale is uniform: buttons, texts and titles keep their proportions. The view always fills the whole screen,
 whatever its aspect ratio: the page takes the room on the right, as on PC.
 
