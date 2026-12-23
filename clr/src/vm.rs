@@ -531,6 +531,7 @@ impl Vm {
                 18 => self.effective_boss_id(base),
                 20 => self.native_equip_spec_bonus(base),
                 21 => self.native_spec_bonus(base),
+                31 => self.native_stat_bonus(base, mi.name == "attackBonus"),
                 22 if self.eng.live_augment_costs => self.offline_augments(base),
                 26 => self.unseen_item_text(base),
                 27 => self.count_items(base),
@@ -610,6 +611,11 @@ impl Vm {
                 9 if self.is_titan_stat_eligibility(base) => {
                     titan_stat = Some(2);
                     self.titan_checks.as_ref().unwrap().stats[2].map(Value::F32)
+                }
+                // The game asks for the regeneration once per Titan that is up.
+                30 if self.is_titan_stat_eligibility(base) => {
+                    titan_stat = Some(3);
+                    self.titan_checks.as_ref().unwrap().stats[3].map(Value::F32)
                 }
                 12..=17 => {
                     self.achievement_stats.as_ref().and_then(|(scope, stats)| {
@@ -1050,9 +1056,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=29) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=31) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 30] = [const { std::sync::atomic::AtomicU64::new(0) }; 30];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A late save runs a sixth lighter: the power, toughness and regeneration of a fight are counted once for all the Titans, and the attack and defense of the equipment are added up directly. On the Vita, a save in Sadistic fell about 10 % behind real time while pages were opened one after the other; it now keeps up.
+
 ## [0.12.27] - 2026-12-23
 
 - Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, stays put at the end of a row instead of jumping far up or down, and the opposite direction returns to the control just left.
