@@ -192,9 +192,9 @@ impl ReadAhead {
 
 pub use platform_api::Quad;
 
-/// Texture key, rectangle, border and pixels per unit of an image's sprite.
-fn sprite(im: &ImageSnap) -> Option<(String, [f32; 4], [f32; 4], f32)> {
-    let (texture, rect, border, ppu) = with_comp(&im.sprite, |k| match &k.k {
+/// Texture key, rectangle, border and pixels per unit of a sprite.
+fn sprite(sprite: &Value) -> Option<(String, [f32; 4], [f32; 4], f32)> {
+    let (texture, rect, border, ppu) = with_comp(sprite, |k| match &k.k {
         CK::Sprite(s) => Some((s.tex.clone(), s.rect, s.border, s.ppu)),
         _ => None,
     }).flatten()?;
@@ -360,6 +360,7 @@ pub struct Renderer {
     ahead: Option<ReadAhead>,
     /// pictures left out so far because they are still being read: what they belong to is drawn again until they are there
     left_out: u32,
+    achievements_asked: bool,
     drawing_overlay: bool,
     /// scroll bars to paint once the whole page is drawn (they sit in the frame line, over the page's frame pieces)
     bars: Vec<Value>,
@@ -429,6 +430,7 @@ impl Renderer {
             console_bar_theme: None,
             ahead: crate::host_platform::host_tuning().loading_workers.then(ReadAhead::start).flatten(),
             left_out: 0,
+            achievements_asked: false,
             drawing_overlay: false,
             bars: vec![],
             subframe_seconds: 0.0,
@@ -543,6 +545,15 @@ impl Renderer {
         }
         if let Some(start) = layout_start {
             self.layout_us = start.elapsed().as_micros() as u32;
+        }
+        if let Some(ahead) = self.ahead.as_mut().filter(|_| !self.achievements_asked && !vm.at_desktop_start()) {
+            // the game only gives this page its pictures (some 90 at once) when it opens
+            self.achievements_asked = true;
+            for picture in crate::repage::listed(vm, "AllAchievementsController", "achievementSprite") {
+                if let Some((key, ..)) = sprite(&picture) {
+                    ahead.ask(key);
+                }
+            }
         }
         self.quads.clear();
         self.scale = scale;
@@ -1143,7 +1154,7 @@ impl Renderer {
         let local = [-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h];
         if (im.color[3] <= 0.0 && !focused) || self.outside(x, local, clip) {
             if self.ahead.is_some() {
-                if let Some((key, rect, ..)) = sprite(im) {
+                if let Some((key, rect, ..)) = sprite(&im.sprite) {
                     let key = self.tex_key(key);
                     if rect[2] * rect[3] <= ReadAhead::PIXELS && !self.tex_ids.contains_key(&key) {
                         self.ahead.iter_mut().for_each(|ahead| ahead.ask(key.clone()));
@@ -1153,7 +1164,7 @@ impl Renderer {
             return;
         }
         let dir = vm.eng.assets_dir.clone();
-        let (tex, rect, border, ppu) = match sprite(im) {
+        let (tex, rect, border, ppu) = match sprite(&im.sprite) {
             Some((key, r, b, p)) => {
                 let key = self.tex_key(key);
                 // a frame is part of the page and comes with it
