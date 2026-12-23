@@ -184,10 +184,17 @@ fn reachable(vm: &mut Vm) -> Vec<Focusable> {
         [cx, sh - cy]
     }).collect();
     let hits = raycast_points(vm, &roots, &points);
-    all.into_iter().zip(hits).filter_map(|(f, hit)| {
+    let mut all: Vec<Focusable> = all.into_iter().zip(hits).filter_map(|(f, hit)| {
         // console mode: a node that no pointer can touch (only what it lies on is hit) is not a stop either
         (!hit.is_null() && (within(&hit, &f.go) || !console && within(&f.go, &hit))).then_some(f)
-    }).collect()
+    }).collect();
+    // nor is an area that lies under other controls (the whole Adventure page is one)
+    if console {
+        let inside = |a: &[f32; 4], b: &[f32; 4]| a[0] >= b[0] - 2.0 && a[1] >= b[1] - 2.0 && a[2] <= b[2] + 2.0 && a[3] <= b[3] + 2.0;
+        let mut areas = all.iter().map(|z| z.kind == "zone" && all.iter().any(|f| inside(&f.rect, &z.rect) && !inside(&z.rect, &f.rect))).collect::<Vec<_>>().into_iter();
+        all.retain(|_| !areas.next().unwrap_or(false));
+    }
+    all
 }
 
 /// Whether a control or its children (down to `depth` levels) draw anything: an image with a sprite and some opacity, or a text.
@@ -233,6 +240,26 @@ pub fn reachability(vm: &mut Vm) -> (usize, Vec<String>) {
     (controls.len(), missing)
 }
 
+/// Every control of the screen, one line each: number, first one marked, kind, rectangle, where up / down / left / right lead
+/// (-1: nowhere) and label. `tools/pad-moves.py` judges them.
+pub fn moves(vm: &mut Vm) -> Vec<String> {
+    let controls = collect(vm);
+    let first = crate::console_mode::main_control(vm);
+    let mut out = vec![];
+    for (i, f) in controls.iter().enumerate() {
+        let to = ['u', 'd', 'l', 'r'].map(|dir| {
+            set_focus(vm, f.go.clone(), Some(f.rect));
+            choose_control(vm, dir).and_then(|n| controls.iter().position(|c| same(&c.go, &n.go))).filter(|&n| n != i).map_or(-1, |n| n as i32)
+        });
+        let mark = if first.as_ref().is_some_and(|m| same(&m.go, &f.go)) { "*" } else { "-" };
+        let name = with_go(&f.go, |g| g.name.clone()).unwrap_or_default();
+        out.push(format!("{i}|{mark}|{}|{:.0},{:.0},{:.0},{:.0}|{},{},{},{}|{}|{name}", f.kind, f.rect[0], f.rect[1], f.rect[2], f.rect[3], to[0], to[1], to[2], to[3],
+            f.label.replace(['\n', '|'], " ").chars().take(40).collect::<String>()));
+    }
+    clear(vm);
+    out
+}
+
 /// Whether the control can be picked up and dropped (an item of the inventory, a loadout slot): it handles the drag itself. The
 /// list a button lies in, a list and a slider take drags too, but there cross is a plain click.
 pub(crate) fn draggable(vm: &mut Vm, go: &Value) -> bool {
@@ -263,13 +290,19 @@ pub fn focused_label(vm: &Vm) -> Option<String> {
 
 
 fn choose_control(vm: &mut Vm, dir: char) -> Option<Focusable> {
+    let from = current_rect(vm);
+    let page_left = vm.eng.console.is_some().then(|| vm.eng.desktop_layout.content_left());
     let find = |controls: &[Focusable], focus: &Value| {
         let next = match controls.iter().position(|f| same(&f.go, focus)) {
-            Some(i) => neighbour(controls, &controls[i].rect, dir).unwrap_or(i),
-            None => (0..controls.len()).min_by(|&a, &b| {
-                let (ca, cb) = (center(&controls[a].rect), center(&controls[b].rect));
-                (ca.1, ca.0).partial_cmp(&(cb.1, cb.0)).unwrap()
-            })?,
+            Some(i) => neighbour(controls, &controls[i].rect, dir, page_left).unwrap_or(i),
+            None => match (from, page_left) {
+                // the selected control is there but takes no press any more (the button of the page shown): go on from it
+                (Some(rect), Some(_)) if !focus.is_null() => neighbour(controls, &rect, dir, page_left)?,
+                _ => (0..controls.len()).min_by(|&a, &b| {
+                    let (ca, cb) = (center(&controls[a].rect), center(&controls[b].rect));
+                    (ca.1, ca.0).partial_cmp(&(cb.1, cb.0)).unwrap()
+                })?,
+            },
         };
         controls.get(next).cloned()
     };
@@ -390,28 +423,43 @@ fn gap(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
     }
 }
 
-/// Best neighbour in a direction ('u','d','l','r'); `None` if there is none.
-pub fn neighbour(list: &[Focusable], cur: &[f32; 4], dir: char) -> Option<usize> {
+/// The control a direction ('u','d','l','r') leads to, `None` if there is none: only what really lies that way (its near edge is
+/// past the current control's far edge) counts. What faces the current control comes first; up and down take a control beside
+/// that line when it is whole rows nearer, and never leave the page for the player column (`page_left`: where the page
+/// starts, console mode). A control lying over another (a button inside a click zone) is compared by its centre.
+pub fn neighbour(list: &[Focusable], cur: &[f32; 4], dir: char, page_left: Option<f32>) -> Option<usize> {
+    let vertical = matches!(dir, 'u' | 'd');
     let (px, py) = center(cur);
-    let mut best: Option<(f32, usize)> = None;
+    // best facing control, best other one, best one that lies more across than along the direction: (score, distance to its near edge, to its far edge, index)
+    let mut best: [Option<(f32, f32, f32, usize)>; 3] = [None; 3];
     for (i, f) in list.iter().enumerate() {
-        let (cx, cy) = center(&f.rect);
-        let (primary, secondary) = match dir {
-            'u' => (py - cy, gap(cur[0], cur[2], f.rect[0], f.rect[2])),
-            'd' => (cy - py, gap(cur[0], cur[2], f.rect[0], f.rect[2])),
-            'l' => (px - cx, gap(cur[1], cur[3], f.rect[1], f.rect[3])),
-            _ => (cx - px, gap(cur[1], cur[3], f.rect[1], f.rect[3])),
+        let r = &f.rect;
+        let (cx, cy) = center(r);
+        let (near, far, toward) = match dir {
+            'u' => (cur[1] - r[3], cur[1] - r[1], py - cy),
+            'd' => (r[1] - cur[3], r[3] - cur[3], cy - py),
+            'l' => (cur[0] - r[2], cur[0] - r[0], px - cx),
+            _ => (r[0] - cur[2], r[2] - cur[2], cx - px),
         };
-        if primary < 2.0 {
+        let over = r[0].max(cur[0]) + 3.0 < r[2].min(cur[2]) && r[1].max(cur[1]) + 3.0 < r[3].min(cur[3]);
+        let leaves = vertical && page_left.is_some_and(|x| (cx < x) != (px < x));
+        if toward < 2.0 || near < -4.0 && !over || leaves {
             continue;
         }
-        let off = if matches!(dir, 'u' | 'd') { (cx - px).abs() } else { (cy - py).abs() };
-        let score = primary + 3.0 * secondary + 0.25 * off;
-        if best.map(|b| score < b.0).unwrap_or(true) {
-            best = Some((score, i));
+        let (side, off) = if vertical { (gap(cur[0], cur[2], r[0], r[2]), (cx - px).abs()) } else { (gap(cur[1], cur[3], r[1], r[3]), (cy - py).abs()) };
+        // touching at a corner is not facing
+        let side = if side == 0.0 && !over && (if vertical { cur[2].min(r[2]) - cur[0].max(r[0]) } else { cur[3].min(r[3]) - cur[1].max(r[1]) }) < 3.0 { 1.0 } else { side };
+        let near = if over { toward } else { near.max(0.0) };
+        let score = near + 3.0 * side + 0.25 * off;
+        let slot = &mut best[if side == 0.0 { 0 } else if side <= near + 40.0 { 1 } else { 2 }];
+        if slot.is_none_or(|b| score < b.0) {
+            *slot = Some((score, near, far, i));
         }
     }
-    best.map(|b| b.1)
+    match best {
+        [Some(facing), Some(other), _] if vertical && other.2 < facing.1 => Some(other.3),
+        [facing, other, across] => facing.or(other).or(across).map(|b| b.3),
+    }
 }
 
 /// Applies navigation shared by the native hosts. The host owns click delivery.
@@ -471,6 +519,21 @@ pub fn activation_point(vm: &mut Vm) -> Option<(f32, f32)> {
     }
     let hit = raycast(vm, [at.0, at.1]);
     (!hit.is_null() && (within(&hit, &go) || within(&go, &hit))).then_some(at)
+}
+
+/// The selection cannot be pressed any more: gone, or something was drawn over it.
+pub(crate) fn lost(vm: &mut Vm) -> bool {
+    let go = vm.eng.focus.clone();
+    let Some((x, y)) = pointer(vm) else { return true };
+    let hit = raycast(vm, [x, y]);
+    !within(&hit, &go) && !within(&go, &hit)
+}
+
+/// The control nearest to a place.
+pub(crate) fn nearest(list: &[Focusable], rect: &[f32; 4]) -> Option<Focusable> {
+    let (x, y) = center(rect);
+    let far = |f: &Focusable| { let (a, b) = center(&f.rect); (a - x).hypot(b - y) };
+    list.iter().min_by(|a, b| far(a).total_cmp(&far(b))).cloned()
 }
 
 /// Selects the control and tells whether a press on it reaches it, and not something drawn over it (tests).
@@ -589,6 +652,23 @@ pub fn menu_step(vm: &mut Vm, delta: i32) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direction_leads_to_what_lies_that_way() {
+        let list = |rects: &[[f32; 4]]| rects.iter().map(|r| Focusable { go: Value::Null, rect: *r, label: String::new(), kind: "button" }).collect::<Vec<_>>();
+        // a button on the right, a little lower: right reaches it, down goes to the button below even though it is further
+        let page = list(&[[200.0, 100.0, 260.0, 130.0], [265.0, 104.0, 325.0, 134.0], [200.0, 180.0, 260.0, 210.0]]);
+        let to = |i: usize, d| neighbour(&page, &page[i].rect, d, None);
+        assert_eq!([to(0, 'r'), to(0, 'd'), to(0, 'u'), to(0, 'l')], [Some(1), Some(2), None, None]);
+        assert_eq!([to(1, 'l'), to(2, 'u')], [Some(0), Some(0)]);
+        // up and down stay on the page, left may go to the player column
+        let page = list(&[[10.0, 300.0, 150.0, 330.0], [200.0, 100.0, 260.0, 130.0]]);
+        assert_eq!(neighbour(&page, &page[1].rect, 'd', Some(170.0)), None);
+        assert_eq!(neighbour(&page, &page[1].rect, 'l', Some(170.0)), Some(0));
+        // up and down: the next row wins over a control straight below it but further
+        let page = list(&[[200.0, 100.0, 260.0, 130.0], [270.0, 140.0, 330.0, 170.0], [200.0, 300.0, 260.0, 330.0]]);
+        assert_eq!(neighbour(&page, &page[0].rect, 'd', None), Some(1));
+    }
 
     #[test]
     #[ignore = "requires prepared assets and a late-game save"]

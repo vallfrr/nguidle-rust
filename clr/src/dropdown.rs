@@ -142,6 +142,10 @@ impl Vm {
     }
 
     /// Handle focus navigation while the dropdown owns input.
+    pub(crate) fn dropdown_open(&self) -> bool {
+        popup(self).is_some()
+    }
+
     pub fn dropdown_navigate(&mut self, action: char) -> bool {
         let Some(p) = popup(self) else { return false };
         let cursor = p.cursor.unwrap_or(p.selected).min(p.options.len() - 1);

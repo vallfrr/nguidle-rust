@@ -1,6 +1,17 @@
 //! Scripted clicks, drags and waits for game verification.
 use crate::Vm;
 
+/// Opens a menu and lays its page out as on the console (960 x 544): the grids place their cells only when a frame is drawn.
+fn lay_out(vm: &mut Vm, renderer: &mut crate::render::Renderer, menu: i32) {
+    crate::autoplay::swap_menu(vm, menu);
+    for _ in 0..3 {
+        crate::console_mode::sync(vm);
+        vm.frame(1.0 / 30.0);
+    }
+    crate::console_mode::fit_screen(vm, 960.0, 544.0);
+    renderer.prepare_layout(vm);
+}
+
 /// Steps: `x,y[,wait]` click (virtual 960x600 px, top-left origin; wait in frames, default 15),
 /// `w,N` waits N frames, `wr,N` runs N frames paced at 30 Hz on desktop,
 /// `h,x,y` holds a press, `d,x1,y1,x2,y2` drags from point 1 to point 2.
@@ -43,14 +54,9 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
         if p[0] == "reach" {
             // reach: for every menu, which controls the d-pad cannot reach from the first control (console mode, 960 x 544)
             let (mut total, mut lost) = (0, 0);
+            let mut renderer = crate::render::Renderer::new(0, 0);
             for menu in 0..58 {
-                crate::autoplay::swap_menu(vm, menu);
-                for _ in 0..4 {
-                    crate::console_mode::sync(vm);
-                    vm.frame(1.0 / 30.0);
-                }
-                crate::console_mode::fit_screen(vm, 960.0, 544.0);
-                crate::desktop_layout::rebuild(vm);
+                lay_out(vm, &mut renderer, menu);
                 let (all, missing) = crate::focus::reachability(vm);
                 total += all;
                 lost += missing.len();
@@ -61,23 +67,30 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             println!("[reach] {lost} of {total} controls not reachable by the d-pad");
             continue;
         }
+        if p[0] == "moves" {
+            // moves[,from,to]: for every menu, the controls and where each direction leads (console mode, 960 x 544)
+            let bound = |i: usize, default: i32| p.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
+            let mut renderer = crate::render::Renderer::new(0, 0);
+            for menu in bound(1, 0)..=bound(2, 57) {
+                lay_out(vm, &mut renderer, menu);
+                for line in crate::focus::moves(vm) {
+                    println!("[moves] {menu}|{line}");
+                }
+            }
+            continue;
+        }
         if p[0] == "press" {
             // press[,from,to]: presses cross on every control of every menu (console mode). Reports the presses that land on another
             // control, raise an exception, or leave a screen without a way out.
             let bound = |i: usize, default: i32| p.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
             let (mut presses, mut bad) = (0, 0);
+            let mut renderer = crate::render::Renderer::new(0, 0);
             for menu in bound(1, 0)..=bound(2, 57) {
                 let mut done: Vec<crate::value::Value> = vec![];
                 loop {
                     // the walk also presses the settings that turn the mode off
                     crate::console_mode::set_enabled(vm, true);
-                    crate::autoplay::swap_menu(vm, menu);
-                    for _ in 0..3 {
-                        crate::console_mode::sync(vm);
-                        vm.frame(1.0 / 30.0);
-                    }
-                    crate::console_mode::fit_screen(vm, 960.0, 544.0);
-                    crate::desktop_layout::rebuild(vm);
+                    lay_out(vm, &mut renderer, menu);
                     let controls = crate::focus::collect(vm);
                     let name = |f: &crate::focus::Focusable| format!("{} {}@{:.0},{:.0}", f.kind, f.label.chars().take(24).collect::<String>().replace('\n', " "), f.rect[0], f.rect[1]);
                     // a page is often redrawn with new numbers: a control is known by its node, not its text

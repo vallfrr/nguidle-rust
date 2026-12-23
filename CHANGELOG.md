@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Console mode: the d-pad and the left stick go where they point. A direction only leads to what lies that way (one move in seven went to a control beside it), never slips from the page to the player column when going up or down, and the opposite direction returns to the control just left.
+- Console mode: every page opens on the control one comes for (the first "+", Rebirth, the first challenge, the first perk, wish or card...) instead of the first one at the top: the amounts bar, "Quit Challenge" or an invisible area.
+- Console mode: a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button) and gives it back when it closes; circle answers "Nah". Cross did nothing there before a direction was pressed.
 - Console mode: the Rebirth page shows its whole list in the Evil and Sadistic difficulties too, without scrolling, and a number too wide for its box is written a little smaller instead of being cut before its last digit.
 - Fix: numbers are written like the original in every case: at most 15 digits (7 for the short ones), halves rounded up (0.125 reads 0.13, not 0.12), nothing instead of a stray 0 where the game wants nothing. An infinite value in scientific notation no longer stops the game.
 - Fix: on the Vita, a line written to `log.txt` during play no longer holds the game when the memory card is slow (up to 6.6 s seen).
