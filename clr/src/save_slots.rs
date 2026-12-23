@@ -624,6 +624,25 @@ pub(crate) fn covers_game_content(vm: &Vm) -> bool {
     matches!(vm.eng.save_slots.mode, Some(Mode::Create | Mode::Save | Mode::Load))
 }
 
+/// The save screen shown: 0 none, else a number of its own.
+pub(crate) fn open_screen(vm: &Vm) -> u8 {
+    match vm.eng.save_slots.mode {
+        Some(Mode::Create) => 1,
+        Some(Mode::Save) => 2,
+        Some(Mode::Load) => 3,
+        _ => 0,
+    }
+}
+
+/// The button that acts on the chosen slot.
+pub(crate) fn primary_button(vm: &Vm) -> Option<Value> {
+    vm.eng.save_slots.ui.as_ref().filter(|_| covers_game_content(vm)).map(|ui| ui.primary.0.clone())
+}
+
+pub(crate) fn is_row(vm: &Vm, go: &Value) -> bool {
+    covers_game_content(vm) && vm.eng.save_slots.ui.as_ref().is_some_and(|ui| ui.rows.iter().any(|(row, _)| same(row, go)))
+}
+
 pub(crate) fn content_panels(vm: &Vm) -> Option<(Value, Value)> {
     if !covers_game_content(vm) {
         return None;
@@ -673,7 +692,7 @@ fn show_idle_stats(vm: &mut Vm, state: &mut SaveSlots) {
         (child(&child(&stats, "Attack"), "Value"), "0"),
         (child(&child(&stats, "Defense"), "Value"), "0"),
         (child(&child(&stats, "Gold"), "Value"), "0"),
-        (timer, "No game loaded"),
+        (timer, "\nNo game loaded"),
     ] {
         for comp in with_go(&node, |g| g.comps.clone()).unwrap_or_default() {
             if let Some(text) = with_comp(&comp, |c| match &c.k {
@@ -878,8 +897,9 @@ impl Vm {
         self.eng.save_slots.home_active || choosing_save(self)
     }
 
+    /// Circle on a save screen: takes back a question, then closes the screen. False when none is open.
     pub fn back_from_desktop_picker(&mut self) -> bool {
-        if !choosing_save(self) {
+        if !covers_game_content(self) {
             return false;
         }
         let mut state = std::mem::take(&mut self.eng.save_slots);
