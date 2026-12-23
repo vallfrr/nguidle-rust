@@ -1367,6 +1367,10 @@ impl Renderer {
                 let gx = (dp[0] + gm.xmin as f32).floor();
                 let gy = (dp[1] - gm.ymin as f32 - gm.height as f32).round();
                 let (gw, gh) = (gm.width as f32, gm.height as f32);
+                // a long text in a small window (the time away): the letters scrolled out of it cost as much as the others
+                if gx + gw + 1.0 <= tclip.x0 as f32 || gx >= tclip.x1 as f32 || gy + gh <= tclip.y0 as f32 || gy >= tclip.y1 as f32 {
+                    continue;
+                }
                 let n = if g.fake_bold { 2 } else { 1 };
                 for i in 0..n {
                     let dx = i as f32;

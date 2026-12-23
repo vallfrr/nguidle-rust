@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A long text in a small window costs less: only its visible letters are drawn (Welcome Back after a long absence).
 - On the console, the Bottomless Pit no longer holds the game for a quarter of a second when it opens.
 
 ## [0.12.31] - 2026-12-23
