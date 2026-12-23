@@ -669,3 +669,64 @@ fn ngu_and_resource_bars_match_the_interpreter() {
         assert!(native.1 < interpreted.1);
     }
 }
+
+/// Guards 3, 39 and 40: hacks, augments, blood magic and wishes all at work, levels included, leave the same save.
+#[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn everything_at_work_leaves_the_same_save() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let run = |guarded: bool| {
+        let mut vm = late_game(&dll, &assets, &save);
+        if !guarded {
+            for method in Rc::get_mut(&mut vm.prog).unwrap().methods.iter_mut().filter(|m| matches!(m.guard, 3 | 35 | 39 | 40)) {
+                method.guard = 0;
+            }
+        }
+        let mut steps: Vec<String> = [
+            "hacks.hacksOn,true", "hacks.hacks[*].target,0", "wishes.wishesOn,true",
+            "augments.augs[*].augEnergy,1000000000000", "augments.augs[*].upgradeEnergy,1000000000000", "realGold,1E+300",
+            "bloodMagic.ritual[*].magic,1000000000000",
+        ].map(String::from).into();
+        for wish in 0..4 {
+            for (field, value) in [("energy", "1000000000000"), ("magic", "1000000000000"), ("res3", "1000000000"), ("level", "0")] {
+                steps.push(format!("wishes.wishes[{wish}].{field},{value}"));
+            }
+        }
+        // Hack 13, the speed of them all, gains levels while the others are at every stage of theirs.
+        for hack in 0..15 {
+            steps.push(format!("hacks.hacks[{hack}].res3,{}", if hack == 13 { 1_000_000_000 } else { 10i64.pow(hack % 10) }));
+            steps.push(format!("hacks.hacks[{hack}].level,{}", if hack == 13 { 0 } else { 1000 }));
+        }
+        // one that ends during the run
+        steps.push("wishes.wishes[2].progress,0.9999".into());
+        clr::script::run_steps(&mut vm, &steps.iter().map(|step| format!("set,Character.{step}")).collect::<Vec<_>>());
+        let updates: Vec<_> = vm.eng.user_comps.iter().filter_map(|value| {
+            let object = value.as_obj()?;
+            let name = match &*vm.types[object.ty as usize].name {
+                "HacksController" => "updateAllHacks",
+                "AugmentController" => "updateAug",
+                "BloodMagicController" => "updateBloodMagic",
+                "WishesController" => "updateAllWishes",
+                _ => return None,
+            };
+            Some((vm.find_method(object.ty, name, 1)?, object.clone()))
+        }).collect();
+        assert!(updates.len() > 15);
+        let start = vm.steps;
+        let states: Vec<_> = (0..4).map(|_| {
+            for _ in 0..150 {
+                for (method, controller) in &updates { tick(&mut vm, *method, controller); }
+            }
+            clr::autoplay::save_text(&mut vm).unwrap()
+        }).collect();
+        (states, vm.steps - start)
+    };
+    let (states, steps) = run(true);
+    let (reference, reference_steps) = run(false);
+    println!("{steps} instead of {reference_steps}");
+    assert!(states == reference, "the saves differ");
+    assert!(states[0] != states[3], "nothing advanced");
+    assert!(steps < reference_steps);
+}

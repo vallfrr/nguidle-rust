@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- With hacks, augments, blood magic, wishes and NGU all at work, a late game is up to 40 % lighter.
 - Basic training asks less of the processor on every other page: a late game is 6 to 8 % lighter.
 
 ## [0.12.30] - 2026-12-23
