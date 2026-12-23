@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.34] - 2026-12-24
+
 - On the console, the texts of Learn show their first line whole and stay off the title and the scroll bar, and a label of Settings no longer touches its column's edge.
 - On the console, a long text of Learn (Inventory) no longer starts under several empty lines, and a page with nothing to read yet (Learn, Challenges) shows no scroll bar.
 - In Adventure, the crown of a boss no longer covers the start of its name.
