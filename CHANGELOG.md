@@ -7,6 +7,7 @@
 - Console mode: a window that opens takes the selection ("Are you sure?" on "Nah", Welcome Back on its button) and gives it back when it closes; circle answers "Nah". Cross did nothing there before a direction was pressed.
 - Console mode: the game is saved three seconds after the player's last press (at most every ten seconds), so a console put to sleep or a game closed right after a few actions loses none of them. The first autosave came almost a minute after the start, then every 30 seconds.
 - Fix: on the Vita, a power cut at the very moment the autosave was replaced could leave no autosave at all. The replaced file is kept aside and comes back on the next start.
+- A data archive (`ngu.pak`) whose open file was closed by a console's sleep is opened again.
 - After an absence of five minutes or more (a console asleep, a computer suspended), a short message says how long it lasted, or that the running challenge gives no offline progress.
 - Console mode: the Rebirth page shows its whole list in the Evil and Sadistic difficulties too, without scrolling, and a number too wide for its box is written a little smaller instead of being cut before its last digit.
 - Fix: numbers are written like the original in every case: at most 15 digits (7 for the short ones), halves rounded up (0.125 reads 0.13, not 0.12), nothing instead of a stray 0 where the game wants nothing. An infinite value in scientific notation no longer stops the game.
