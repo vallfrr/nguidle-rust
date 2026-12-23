@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Save Game and Load Game open faster when several slots are used: a save is decoded again only when its file changed.
+
 ## [0.12.29] - 2026-12-23
 
 - On the Vita, the pictures of the achievements are read before their page is opened: it stopped the game for a third of a second.

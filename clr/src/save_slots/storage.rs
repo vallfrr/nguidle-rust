@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 fn member<'a>(node: &'a N, field: &str) -> Option<&'a N> {
     let N::Obj(obj) = node else { return None };
@@ -197,6 +198,27 @@ pub(super) fn date(time: SystemTime) -> String {
     )
 }
 
+thread_local! {
+    /// What each save file said, with the size and the date it had then: decoding one takes about 0.1 s on a PS Vita.
+    static READ: RefCell<HashMap<PathBuf, (u64, SystemTime, Metadata)>> = RefCell::default();
+}
+
+/// Name and play time of a save, decoded again only when its file changed. Loading always reads and checks the file itself.
+fn known_meta(path: &Path) -> Result<Metadata, String> {
+    let stamp = fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    let known = READ.with_borrow(|read| {
+        read.get(path).filter(|(len, date, _)| Some((*len, *date)) == stamp).map(|(.., info)| info.clone())
+    });
+    if let Some(info) = known {
+        return Ok(info);
+    }
+    let (_, info) = read_save(path)?;
+    if let Some((len, date)) = stamp {
+        READ.with_borrow_mut(|read| read.insert(path.to_path_buf(), (len, date, info.clone())));
+    }
+    Ok(info)
+}
+
 pub(super) fn load_entries(dir: &Path) -> Vec<Entry> {
     (0..ROW_COUNT)
         .map(|i| {
@@ -204,8 +226,8 @@ pub(super) fn load_entries(dir: &Path) -> Vec<Entry> {
             if !path.exists() {
                 return Entry::Empty;
             }
-            match read_save(&path) {
-                Ok((_, info)) => {
+            match known_meta(&path) {
+                Ok(info) => {
                     Entry::Save(info, fs::metadata(&path).and_then(|m| m.modified()).ok())
                 }
                 Err(_) => Entry::Invalid,
@@ -233,5 +255,19 @@ mod tests {
         crate::host_platform::restore_interrupted(&dir);
         assert_eq!(fs::read(&save).unwrap(), b"second");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_is_decoded_again_once_its_file_changed() {
+        let save = std::env::temp_dir().join(format!("ngu-known-{}.txt", std::process::id()));
+        fs::write(&save, b"not a save").unwrap();
+        assert!(known_meta(&save).is_err());
+        let file = fs::metadata(&save).unwrap();
+        let info = Metadata { player: "known".into(), seconds: None };
+        READ.with_borrow_mut(|read| read.insert(save.clone(), (file.len(), file.modified().unwrap(), info)));
+        assert!(known_meta(&save).is_ok_and(|info| info.player == "known"));
+        fs::write(&save, b"another file").unwrap();
+        assert!(known_meta(&save).is_err());
+        fs::remove_file(&save).unwrap();
     }
 }
