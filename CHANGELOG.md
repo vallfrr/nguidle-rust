@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fix: in console mode, before magic is unlocked, the titles of Augments, Advanced Training and the Time Machine no longer touch the line above them.
 - Fix: in console mode, the current challenge shows its objective (its last line was cut) and is written larger.
 - The preparation tool says that the chosen folder does not exist instead of showing a system error.
 - Fix: in console mode, the texts of Challenges and Learn no longer run under their scrollbar.
