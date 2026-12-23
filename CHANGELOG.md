@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
+## [0.12.26] - 2026-12-23
+
 - Fix: every 15 or 30 minutes, the automatic boost and merge froze the game on the Vita for 1.3 to 4.4 seconds. They no longer refresh an unchanged inventory after every slot. The save is the same to the byte.
 - Fix: in console mode, before magic is unlocked, the titles of Augments, Advanced Training and the Time Machine no longer touch the line above them.
 - Fix: in console mode, the current challenge shows its objective (its last line was cut) and is written larger.
-- The preparation tool says that the chosen folder does not exist instead of showing a system error.
 - Fix: in console mode, the texts of Challenges and Learn no longer run under their scrollbar.
 - The preparation tool says that the chosen folder does not exist instead of showing a system error.
 - Fix: in console mode, the number pad also opens on amounts of a thousand and more ("50,000", "4.600 Million", "4.600E+006"); they opened the console's own keyboard. It shows them with separators.
