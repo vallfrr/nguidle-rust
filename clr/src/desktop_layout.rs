@@ -538,6 +538,12 @@ impl DesktopLayout {
         // the player column, with the bolts on its section joints
         if let Some((node, rect)) = player.clone().filter(|_| !self.console_hold) {
             let at = id(&node).and_then(|k| self.rects.get(&k).copied()).unwrap_or(rect);
+            // its title stands midway between the frame line and the first box
+            let mut title = vec![];
+            self.texts_where(&node, at, &|t| t.contains("STATS"), &mut title);
+            for (text, x) in title {
+                self.slide(&text, x, [0.0, -3.0]);
+            }
             let mut parts = vec![(node, at)];
             for (_, bolt, x) in roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && left(*x) < 200.0) {
                 let y = 600.0 - x.origin[1];
@@ -1038,6 +1044,16 @@ impl DesktopLayout {
                 tidy(self, &n, 4);
             }
         }
+        // the bag: its title and the two hints beside it, then its cells, all lower than the frame line
+        if let Some((bag, bx)) = self.named_in(page, "Inventory Menu").and_then(|(m, mx)| self.named(&m, mx, "Inventory")) {
+            for part in children(&bag) {
+                let Some(at) = self.now(&part, &bx) else { continue };
+                let name = with_go(&go_of(&part), |g| g.name.clone()).unwrap_or_default();
+                if vertical_bounds(at).0 < 450.0 {
+                    self.slide(&part, at, [0.0, if name == "Inventory" { -9.0 } else { -4.0 }]);
+                }
+            }
+        }
         // Inventory: the bag's 60 cells a page are 15 x 4 (one more column, one row less: the game's own paging stays);
         // equipment and bag cells shrink together if it is still too tall
         if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
@@ -1327,6 +1343,42 @@ impl DesktopLayout {
                 }
             }
         }
+        // titles the game puts right against a frame line: a few rows of air above them, what follows comes down as needed
+        const TITLES: &[(&str, &[(&str, f32)])] = &[
+            ("Current Equipment", &[("Equipment Text", 4.0), ("Equipment Display", 4.0), ("Scrollrect", 4.0), ("Loadouts", -2.0), ("Loadout 1", -2.0), ("Loadout 2", -2.0)]),
+            ("Gold Diggers Menu", &[("Digger Slots", 4.0)]),
+            ("Bottomless Pit Menu", &[("Title", 6.0)]),
+            ("Daily Spin Menu", &[("Title", 5.0)]),
+            ("Cooking Canvas", &[("Title", 4.0), ("Ingredient Grid", 4.0), ("Eat Button", -3.0), ("Next Dish Text", -5.0)]),
+        ];
+        for (menu, parts) in TITLES {
+            let Some((menu, mx)) = self.named_in(page, menu) else { continue };
+            for (name, down) in *parts {
+                if let Some((node, at)) = self.named(&menu, mx, name) {
+                    self.slide(&node, at, [0.0, -down]);
+                }
+            }
+        }
+        // a digger's name and controls, in its box (its last lines stay at the bottom)
+        for pod in 0..4 {
+            let Some((pod, px)) = self.named_in(page, &format!("Digger Pod ({pod})")) else { continue };
+            for part in children(&pod) {
+                if let Some(at) = self.now(&part, &px).filter(|_| !with_go(&go_of(&part), |g| g.name == "Info").unwrap_or(false)) {
+                    self.slide(&part, at, [0.0, -4.0]);
+                }
+            }
+        }
+        // the headings of the settings' columns
+        if let Some((menu, mx)) = self.named_in(page, "Settings Menu") {
+            for column in children(&menu) {
+                let Some(cx) = self.now(&column, &mx).filter(|x| framed(&go_of(&column)) && x.h > 300.0) else { continue };
+                let mut texts = vec![];
+                self.texts_where(&column, cx, &|_| true, &mut texts);
+                for (heading, at) in texts.into_iter().filter(|(_, at)| vertical_bounds(*at).0 < vertical_bounds(cx).0 + 12.0) {
+                    self.slide(&heading, at, [0.0, -1.5]);
+                }
+            }
+        }
         // every cell grid may shrink (before anything scrolls) when its page does not fit
         for name in ["Slots", "Bestiary Grid"] {
             let mut found = vec![];
@@ -1510,7 +1562,7 @@ impl DesktopLayout {
         let line = self.frame_edges.borrow().iter().copied().filter(|e| strip_line(*e)).reduce(f32::max);
         if let Some(line) = line {
             self.frame_edges.borrow_mut().retain(|e| (e - line).abs() > 12.0);
-            solid.push((line, line + FRAME_LINE));
+            solid.push((line - FRAME_LINE / 2.0, line + FRAME_LINE / 2.0));
             runs = row_runs([0.0, 600.0], &solid, &lists);
         }
         let floors = list_floors(&runs, &lists);
@@ -1521,6 +1573,15 @@ impl DesktopLayout {
             let k = target / 600.0;
             size.iter_mut().for_each(|s| *s *= k);
             need = 0.0;
+        }
+        if self.console_modal && allow_scroll {
+            // the time away: its two texts scroll anyway, they give the rows and the titles keep the game's own margins
+            // (and a half line more: the first page of the news ends on a whole line)
+            need += 8.0;
+            trim_rows(&runs, &mut size, &floors, &borders, true, &mut need, [0.0, 600.0], EDGE_GAP);
+            if let Some(under) = (1..size.len()).rev().find(|i| runs[i - 1].0 == RowKind::List && runs[*i].0 == RowKind::Gap) {
+                size[under] += 8.0;
+            }
         }
         trim_rows(&runs, &mut size, &floors, &borders, false, &mut need, [0.0, 600.0], EDGE_GAP);
         if need > 0.01 && need <= 2.0 * EDGE_GAP {
@@ -1566,7 +1627,7 @@ impl DesktopLayout {
         }
         let total: f32 = size.iter().sum();
         let pressed = need > 0.01;
-        let map = row_map(&runs, &size, 0.0, 0.0);
+        let map = line_margins(row_map(&runs, &size, 0.0, 0.0), &runs, &self.frame_edges.borrow());
         if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() {
             eprintln!("[fit] target {target} remaining {need} total {total} runs {:?} map {:?}", runs.iter().zip(&size).map(|(r, s)| (r.0, r.1 as i32, r.2 as i32, *s as i32)).collect::<Vec<_>>(), map);
         }
@@ -1826,8 +1887,8 @@ impl DesktopLayout {
         }
         if h > 40.0 && w > 80.0 && framed(&go) {
             let mut edges = self.frame_edges.borrow_mut();
-            edges.push(top);
-            edges.push(top + h);
+            edges.push(top + FRAME_LINE / 2.0);
+            edges.push(top + h - FRAME_LINE / 2.0);
         }
         if content {
             let (mut a, mut b) = (top, top + h);
@@ -1894,7 +1955,7 @@ impl DesktopLayout {
         // a framed box also needs its bottom line (8 rows) and a margin
         let margin = if framed(&go_of(tr)) { 12.0 } else { 2.0 };
         // the box around the last row is shown down to its own bottom line
-        let edge = self.frame_edges.borrow()[boxes..].iter().copied().filter(|e| *e <= bottom + 3.0 * FRAME_LINE).fold(f32::MIN, f32::max);
+        let edge = self.frame_edges.borrow()[boxes..].iter().copied().map(|e| e + FRAME_LINE / 2.0).filter(|e| *e <= bottom + 3.0 * FRAME_LINE).fold(f32::MIN, f32::max);
         let bottom = if framed(&go_of(tr)) { bottom.max(edge - 2.0) } else { bottom };
         // (a tall one is a backdrop, not a row)
         let first = solid.iter().filter(|s| s.1 - s.0 < 60.0).map(|s| s.0 + PAD).chain(lists.iter().map(|l| l.top)).fold(f32::MAX, f32::min);
@@ -2289,6 +2350,26 @@ fn list_floors(runs: &[(RowKind, f32, f32)], lists: &[ListSpan]) -> Vec<f32> {
     }).collect()
 }
 
+/// A gap made smaller around one frame line: the line keeps its thickness and what is left is shared between its two sides,
+/// so that a title is never against the line while there is room on the other side.
+fn line_margins(map: Vec<(f32, f32)>, runs: &[(RowKind, f32, f32)], edges: &[f32]) -> Vec<(f32, f32)> {
+    let half = FRAME_LINE / 2.0;
+    let mut out = vec![map[0]];
+    for (run, ends) in runs.iter().zip(map.windows(2)) {
+        let ((a, to), (b, end)) = (ends[0], ends[1]);
+        let inside: Vec<f32> = edges.iter().copied().filter(|e| *e - half >= a && *e + half <= b).collect();
+        let (first, last) = inside.iter().fold((f32::MAX, f32::MIN), |(l, h), e| (l.min(*e), h.max(*e)));
+        let (thick, room) = (last - first + FRAME_LINE, end - to - (last - first + FRAME_LINE));
+        if run.0 == RowKind::Gap && a > 0.0 && b < 600.0 && !inside.is_empty() && last - first < 12.0 && room > 0.0 && end - to < b - a - 0.5 {
+            let (above, below) = (first - half - a, b - last - half);
+            let at = to + above.min((room / 2.0).max(room - below));
+            out.extend([(first - half, at), (last + half, at + thick)]);
+        }
+        out.push((b, end));
+    }
+    out
+}
+
 /// How many frame lines (the top or bottom of a box) lie in each gap run: lines closer than a frame's thickness are one.
 fn border_gaps(runs: &[(RowKind, f32, f32)], edges: &[f32]) -> Vec<u8> {
     runs.iter().map(|&(kind, a, b)| {
@@ -2313,8 +2394,8 @@ fn trim_rows(runs: &[(RowKind, f32, f32)], sizes: &mut [f32], floors: &[f32], bo
         let available = |i: usize, &(k, a, b): &(RowKind, f32, f32), size: f32| {
             if k != kind { return 0.0; }
             let edge = k == RowKind::Gap && (a - start <= 0.5 || end - b <= 0.5);
-            // a gap holding a frame line keeps the line's thickness and a margin on each side
-            let line = if k == RowKind::Gap && borders[i] > 0 { f32::from(borders[i]) * if minimum >= GAP { 14.0 } else { 10.0 } } else { 0.0 };
+            // a gap holding a frame line keeps the line's thickness and a margin on each side (less where the game's own is small)
+            let line = if k == RowKind::Gap && borders[i] > 0 { f32::from(borders[i]) * if minimum >= GAP { 20.0 } else { (0.8 * (b - a)).clamp(10.0, 14.0) } } else { 0.0 };
             let least = if real { floors[i] } else if k == RowKind::List { LIST_FLOOR.min(floors[i]) } else if edge { edge_gap } else { minimum.max(line) };
             (size - least).max(0.0)
         };
@@ -2377,6 +2458,14 @@ mod tests {
         };
         assert_eq!(block.grip(0.0), (40.0, 50.0));
         assert_eq!(block.grip(40.0), (60.0, 50.0));
+    }
+
+    #[test]
+    fn a_squeezed_frame_line_keeps_a_margin_on_both_sides() {
+        let runs = [(RowKind::Content, 0.0, 64.0), (RowKind::Gap, 64.0, 104.0), (RowKind::Content, 104.0, 120.0)];
+        // the line (92 to 100) had 28 rows above and 4 below; 20 rows are left: 8 above, 4 below
+        let map = line_margins(vec![(0.0, 0.0), (64.0, 64.0), (104.0, 84.0), (120.0, 100.0)], &runs, &[96.0]);
+        assert_eq!(&map[2..4], &[(92.0, 72.0), (100.0, 80.0)]);
     }
 
     #[test]
