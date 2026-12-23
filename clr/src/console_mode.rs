@@ -293,6 +293,9 @@ fn follow_theme(vm: &Vm) {
     }
 }
 
+/// Adventure's skills by the game's keys: three pages (attacks, defence, special) on R + cross, circle, square, triangle, up, down.
+const SKILLS: [&str; 3] = ["wertyq", "asdfgh", "zxcvb"];
+
 /// The text of the game as the console mode says it: the sentences that name the keyboard speak of the buttons.
 fn console_words(text: &str) -> Option<String> {
     const KEYS: &[(&str, &str)] = &[
@@ -312,6 +315,7 @@ fn console_words(text: &str) -> Option<String> {
         ("Using Q/W/E + left click", "Using R + up / down / L"),
         ("with Q / W / E + left click", "with R + up / down / L"),
         ("if you CTRL + click it", "if you press R + cross on it"),
+        ("and clicking CTRL", "and pressing R + cross"),
         ("(CTRL + CLICK IT)", "(R + CROSS ON IT)"),
         ("Ctrl-clicking this", "Pressing R + cross on this"),
         ("DO NOT CTRL+CLICK the key", "DO NOT PRESS R + CROSS on the key"),
@@ -331,6 +335,17 @@ fn console_words(text: &str) -> Option<String> {
             out = out.replace(from, to);
         }
     }
+    // a skill's name carries its key: "Parry [R]"
+    if let Some((name, rest)) = out.split_once("]</b>") {
+        if let Some((name, key)) = name.rsplit_once(" [").filter(|(_, key)| key.len() == 1) {
+            let place = SKILLS.iter().enumerate().find_map(|(page, keys)| keys.find(&key.to_lowercase()).map(|slot| (page, slot)));
+            if let Some((page, slot)) = place {
+                let button = ["cross", "circle", "square", "triangle", "up", "down"][slot];
+                let page = ["", ", page 2", ", page 3"][page];
+                out = format!("{name} [R + {button}{page}]</b>{rest}");
+            }
+        }
+    }
     (out != text).then_some(out)
 }
 
@@ -339,6 +354,22 @@ fn say_buttons(text: &Value) {
     if let Some(better) = console_words(&now) {
         label(text, better);
         mark_dirty(&go_of_comp(text));
+    }
+}
+
+/// Just before drawing (the game may rewrite these texts at every step): what the tooltip and a challenge's description say of
+/// keys becomes the controller's buttons.
+pub(crate) fn key_texts(vm: &mut Vm) {
+    if vm.eng.console.is_none() {
+        return;
+    }
+    let tooltip = vm.eng.user_comps.iter().find(|v| matches!(v, Value::Obj(o) if vm.types[o.ty as usize].name == "HoverTooltip")).cloned();
+    let challenge = (current_menu(vm) == 12).then(|| vm.eng.user_comps.iter()
+        .find(|v| matches!(v, Value::Obj(o) if vm.types[o.ty as usize].name == "LevelChallenge10KController")).cloned()).flatten();
+    for (owner, class, field) in [(tooltip, "HoverTooltip", "tooltipText"), (challenge, "LevelChallenge10KController", "challengeInfoText")] {
+        if let Some(text) = owner.and_then(|o| crate::vm::field_ref(vm, class, field).and_then(|at| crate::vm::read_field(&o, at))) {
+            say_buttons(&text);
+        }
     }
 }
 
@@ -598,7 +629,7 @@ fn region_of_focus(vm: &Vm) -> Option<ScrollRegion> {
 
 impl Console {
     /// The tutorial window shows a blinking key prompt (the arrows of the keyboard): in console mode it shows the controller's
-    /// buttons instead, and the sentences that name the arrow keys speak of the buttons.
+    /// buttons instead.
     fn tutorial_prompts(&mut self, vm: &mut Vm) {
         let Some(tooltip) = vm.eng.user_comps.iter().find(|v| matches!(v, Value::Obj(o) if vm.types[o.ty as usize].name == "HoverTooltip")).cloned() else { return };
         if self.tutorial_sprites.is_empty() {
@@ -614,13 +645,6 @@ impl Console {
                     o.f.borrow_mut()[at.1] = new;
                 }
                 self.tutorial_sprites.push((at, old));
-            }
-        }
-        let challenge = (current_menu(vm) == 12).then(|| vm.eng.user_comps.iter()
-            .find(|v| matches!(v, Value::Obj(o) if vm.types[o.ty as usize].name == "LevelChallenge10KController")).cloned()).flatten();
-        for (owner, class, field) in [(Some(tooltip), "HoverTooltip", "tooltipText"), (challenge, "LevelChallenge10KController", "challengeInfoText")] {
-            if let Some(text) = owner.and_then(|o| crate::vm::field_ref(vm, class, field).and_then(|at| crate::vm::read_field(&o, at))) {
-                say_buttons(&text);
             }
         }
     }
@@ -797,16 +821,11 @@ impl Console {
                     crate::dev::call(vm, "Character.tooltip.showOverrideTooltip", &[name, "1.2"]);
                     return None;
                 }
-                let skills: [[Option<i32>; 6]; 3] = [
-                    [Some(key('w')), Some(key('e')), Some(key('r')), Some(key('t')), Some(key('y')), Some(Q)],
-                    [Some(key('a')), Some(key('s')), Some(key('d')), Some(key('f')), Some(key('g')), Some(key('h'))],
-                    [Some(key('z')), Some(key('x')), Some(key('c')), Some(key('v')), Some(key('b')), None],
-                ];
                 let slot = match c { 'x' => Some(0), 'o' => Some(1), 's' => Some(2), 't' => Some(3), 'u' => Some(4), 'd' => Some(5), _ => None };
                 match c {
                     'l' => Some(LEFT),
                     'r' => Some(RIGHT),
-                    _ => slot.and_then(|i| skills[self.skill_page as usize][i]),
+                    _ => slot.and_then(|i| SKILLS[self.skill_page as usize].chars().nth(i)).map(key),
                 }
             }
             // the secret combination lock of the Fight Boss menu (F A R T S)
@@ -1144,5 +1163,8 @@ mod tests {
             "R + circle: x\nR + triangle: y\nR + cross: z\nR + square: t");
         assert_eq!(say("SHORTCUT: Tap R to reclaim Energy"), "SHORTCUT: Press R + triangle to reclaim Energy");
         assert_eq!(super::console_words("Gained 5 gold"), None);
+        assert_eq!(say("<b>Parry [R]</b>\n\nCooldown: 5"), "<b>Parry [R + square]</b>\n\nCooldown: 5");
+        assert_eq!(say("<b>OH SHIT! [B]</b>"), "<b>OH SHIT! [R + up, page 3]</b>");
+        assert_eq!(super::console_words("<b>Parry [R + square]</b>"), None);
     }
 }
