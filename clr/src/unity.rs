@@ -395,6 +395,27 @@ pub(crate) fn invalidate_input() {
     INPUT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+thread_local! {
+    /// The texts under a layout written since the last one, with what they said then.
+    static REWRITTEN: std::cell::RefCell<Vec<(Value, String)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// A text was written. The game writes some in several steps at every tick, which end as they were (the shop): the layouts look
+/// at the outcome (`settle_texts`).
+pub(crate) fn text_in_layout(v: &Value, old: String) {
+    if with_go(&go_of(v), |x| x.in_layout).unwrap_or(false) {
+        REWRITTEN.with_borrow_mut(|texts| if !texts.iter().any(|(text, _)| same(text, v)) { texts.push((v.clone(), old)) });
+    }
+}
+
+pub(crate) fn settle_texts() {
+    for (v, old) in REWRITTEN.take() {
+        if with_comp(&v, |c| !matches!(&c.k, CK::Text(t) if t.text == old)).unwrap_or(false) {
+            bump_layout(&v);
+        }
+    }
+}
+
 /// Signals that a layout may have changed (if the node is under a layout).
 pub fn bump_layout(v: &Value) {
     let g = go_of(v);

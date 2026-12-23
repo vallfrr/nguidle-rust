@@ -210,16 +210,16 @@ fn set_text_comp(v: &Value, s: &str) {
     let changed = with_comp(v, |c| match &mut c.k {
         CK::Text(t) if t.text != s => {
             let old = std::mem::replace(&mut t.text, s.to_string());
-            Some(kind(&old) != kind(s))
+            Some((kind(&old) != kind(s), old))
         }
         _ => None,
     })
     .flatten();
-    if let Some(kind_changed) = changed {
+    if let Some((kind_changed, old)) = changed {
         if mark_visual(v) {
             if kind_changed { bump_scene(v) } else { bump_text() }
         }
-        bump_layout(v);
+        text_in_layout(v, old);
     }
 }
 

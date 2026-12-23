@@ -63,9 +63,11 @@ fn active_children(tr: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Places a child along an axis (top-left anchor, like Unity).
+/// Places a child along an axis (top-left anchor, like Unity). A child already there is left alone: a list is laid out again
+/// whenever one of its texts changes, and everything drawn from it with it.
 fn set_child_axis(child: &Value, axis: usize, start: f32, size: Option<f32>) {
-    with_tr(child, |t| {
+    let moved = with_tr(child, |t| {
+        let before = (t.amin[axis], t.amax[axis], t.size[axis], t.apos[axis]);
         let sz = size.unwrap_or(t.size[axis]);
         if axis == 0 {
             t.amin[0] = 0.0;
@@ -78,8 +80,11 @@ fn set_child_axis(child: &Value, axis: usize, start: f32, size: Option<f32>) {
             t.size[1] = sz;
             t.apos[1] = -(start + sz * (1.0 - t.pivot[1]));
         }
+        before != (t.amin[axis], t.amax[axis], t.size[axis], t.apos[axis])
     });
-    mark_dirty(child);
+    if moved != Some(false) {
+        mark_dirty(child);
+    }
 }
 
 impl Renderer {
@@ -248,13 +253,6 @@ impl Renderer {
         let (sx, sy) = (g.g("m_Spacing.x"), g.g("m_Spacing.y"));
         let x = xf(vm, &tr);
         let (width, height) = (x.w, x.h);
-        for c in &kids {
-            with_tr(c, |t| {
-                t.amin = [0.0, 1.0];
-                t.amax = [0.0, 1.0];
-                t.size = [cw, ch];
-            });
-        }
         if n == 0 {
             return;
         }
@@ -362,6 +360,7 @@ impl Renderer {
 
     /// Applies all active layouts (called before quad production).
     pub fn run_layout(&mut self, vm: &mut Vm) {
+        settle_texts();
         let epoch = LAYOUT_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
         if vm.eng.layout_seen == epoch {
             return;
