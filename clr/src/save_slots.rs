@@ -792,8 +792,8 @@ fn prepare_home(vm: &mut Vm) -> Result<Home, String> {
     ] {
         place_home_node(&child(&title, name), &parent, [x, bottom + size[1] / 2.0], size);
     }
-    place_home_node(&pod, &parent, [0.0, -207.0], [226.0, 82.0]);
-    place_home_node(&details_node, &tr(&pod), [0.0, 0.0], [206.0, 70.0]);
+    place_home_node(&pod, &parent, [0.0, -196.0], [206.0, 72.0]); // clear of the credits
+    place_home_node(&details_node, &tr(&pod), [0.0, 0.0], [190.0, 60.0]);
     with_comp(&details, |c| {
         if let CK::Text(text) = &mut c.k {
             text.size = 17;

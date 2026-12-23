@@ -8,6 +8,7 @@
 - Console mode: from the first screen to the first page of a game with cross alone. The save screens open on a slot (nothing was selected there), a chosen slot leads to the button that creates, saves or loads, the story of a new game opens on PLAY, and circle closes the save screens.
 - Console mode: R + left or right turns the pages everywhere (fruits, diggers, item list, bestiary, achievements, perks, quirks, hacks, wishes), as it did in the inventory and the cards.
 - Console mode: the selection always shows. Wishes, the Bottomless Pit, the loot log and the boss badge gave no sign of it, and in the grids with coloured frames (perks, item list, achievements...) its gold line was lost among them: it is now a white line edged in black.
+- First screen: the autosave card no longer touches the credits on a narrow screen.
 - Console mode: the game is saved three seconds after the player's last press (at most every ten seconds), so a console put to sleep or a game closed right after a few actions loses none of them. The first autosave came almost a minute after the start, then every 30 seconds.
 - Fix: on the Vita, a power cut at the very moment the autosave was replaced could leave no autosave at all. The replaced file is kept aside and comes back on the next start.
 - A data archive (`ngu.pak`) whose open file was closed by a console's sleep is opened again.
