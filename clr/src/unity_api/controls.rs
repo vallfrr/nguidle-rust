@@ -224,6 +224,9 @@ pub(super) fn lookup(key: &str) -> Option<NativeFn> {
             if changed {
                 slider_visuals(vm, &v);
             }
+            if kind == SelKind::Scrollbar {
+                vm.forget_pan(&v);
+            }
             if kind == SelKind::Scrollbar && changed {
                 vm.scrollbar_moved(&v);
             }

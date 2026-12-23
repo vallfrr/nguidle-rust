@@ -1919,8 +1919,9 @@ impl DesktopLayout {
                     }
                 }
             }
-            if b - a >= 560.0 && (text.is_none() || !self.unclipped.get()) {
-                // a picture or a frame as tall as the page is not content to keep rows for (a long text to scroll is)
+            if b - a >= 560.0 && (text.is_none() || !self.unclipped.get() || self.console_modal) {
+                // a picture or a frame as tall as the page is not content to keep rows for (a long text to scroll is; the
+                // time away window's bar stays as the maintainer validated it)
                 return self.rows_children(vm, tr, x, views, solid, lists);
             }
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
@@ -2271,7 +2272,7 @@ fn text_of(tr: &Value) -> String {
     }).flatten())).flatten().unwrap_or_default()
 }
 
-fn id(tr: &Value) -> Option<usize> {
+pub(crate) fn id(tr: &Value) -> Option<usize> {
     match tr {
         Value::Obj(o) => Some(Rc::as_ptr(o) as usize),
         _ => None,
