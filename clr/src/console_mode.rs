@@ -670,7 +670,7 @@ impl Console {
         }
     }
 
-    /// The home screen starts with a button selected: Load Autosave when there is an autosave, else Create New Game.
+    /// The home screen starts with a button selected: Load Autosave, else Load Game when a slot is used, else Create New Game.
     fn home_selection(&mut self, vm: &mut Vm) {
         let home = vm.at_desktop_start() && !crate::save_slots::choosing_save(vm);
         if !home {
@@ -680,13 +680,9 @@ impl Console {
         if self.home_selected || !vm.eng.focus.is_null() {
             return;
         }
-        let has_autosave = crate::focus::visible_texts(vm).iter().any(|(_, t)| t.contains("Played:"));
-        let wanted = if has_autosave { "Load Autosave" } else { "Create New Game" };
-        let plain = |t: &str| t.replace("<b>", "").replace("</b>", "").trim().to_string();
-        let controls = crate::focus::collect(vm);
-        if let Some(c) = controls.into_iter().find(|c| plain(&c.label) == wanted) {
-            crate::focus::select_control(vm, &c.go);
-            self.home_selected = true;
+        if let Some(go) = crate::save_slots::home_default(vm) {
+            crate::focus::select_control(vm, &go);
+            self.home_selected = !vm.eng.focus.is_null();
         }
     }
 

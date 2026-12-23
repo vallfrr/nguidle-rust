@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Console mode: the title starts on Load Game when a slot is used and there is no autosave (it started on Create New Game).
+
 ## [0.12.28] - 2026-12-23
 
 - A late save runs up to a third lighter: the power, toughness and regeneration of a fight are counted once for all the Titans, and the attack and defense of the equipment and the effects of the wishes, perks and quirks are computed directly. On the Vita, a save in Sadistic fell about 10 % behind real time while pages were opened one after the other; it now keeps up.
