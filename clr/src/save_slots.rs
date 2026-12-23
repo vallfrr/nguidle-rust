@@ -78,6 +78,7 @@ struct DeleteSlot {
     final_confirmation: bool,
 }
 
+#[derive(Clone)]
 struct Metadata {
     player: String,
     seconds: Option<f64>,
