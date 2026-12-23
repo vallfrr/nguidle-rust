@@ -404,3 +404,42 @@ fn automatic_boost_and_merge_leave_the_same_save() {
     assert!(states[1] != states[3], "nothing moved");
     assert!(steps < reference_steps);
 }
+
+/// Guards 26 and 27: every page leaves the same save, and the Inventory page opens with the same item texts.
+#[test]
+#[ignore = "needs prepared game data and a late-game save"]
+fn pages_open_without_the_unseen_item_texts() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let run = |guarded: bool| {
+        let mut vm = late_game(&dll, &assets, &save);
+        if !guarded {
+            for method in &mut Rc::get_mut(&mut vm.prog).unwrap().methods {
+                if ["itemTooltipText", "updateEquipmentBonus"].contains(&method.name.as_ref()) {
+                    method.guard = 0;
+                }
+            }
+        }
+        let mut states = Vec::new();
+        let start = vm.steps;
+        for menu in [0, 6, 8, 9, 13, 4, 16, 4] {
+            clr::autoplay::swap_menu(&mut vm, menu);
+            states.push(clr::autoplay::save_text(&mut vm).unwrap());
+            if menu == 4 {
+                for value in vm.eng.user_comps.clone() {
+                    let Some(slot) = value.as_obj() else { continue };
+                    if ["ItemController", "LoadoutController", "LoadoutDisplayController"].contains(&vm.types[slot.ty as usize].name.as_ref()) {
+                        states.push(match &slot.f.borrow()[field(&vm, slot, "message")] { Value::Str(text) => text.to_string(), _ => String::new() });
+                    }
+                }
+            }
+        }
+        (states, vm.steps - start)
+    };
+    let (states, steps) = run(true);
+    let (reference, reference_steps) = run(false);
+    println!("{steps} instructions instead of {reference_steps}, {} states", states.len());
+    assert!(states.len() > 100 && states == reference, "the saves or the texts differ");
+    assert!(steps < reference_steps);
+}

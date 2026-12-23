@@ -92,6 +92,55 @@ impl EquipSpecFields {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ItemTextFields {
+    character: (u32, usize),
+    /// Character.menuSwapper, MenuSwapper.menuID: the page shown (Character.menuID goes back to 0 on a reset, whatever is shown)
+    menu: [(u32, usize); 2],
+    id: (u32, usize),
+    kind: (u32, usize),
+    level: (u32, usize),
+    transform: u32,
+    inventory: (u32, usize),
+    /// Inventory: the bag, the accessories, the MacGuffins, each with the number its first slot has
+    lists: [((u32, usize), i32); 3],
+    /// AllItemListController: character, totalDiscovered, totalMaxxed; Inventory.itemList; ItemList: itemDropped, itemMaxxed
+    count: [(u32, usize); 6],
+    counted: [u32; 2],
+    /// `updateTooltipMessage` of the slots of the Inventory page
+    slots: [u32; 3],
+}
+
+impl ItemTextFields {
+    pub(super) fn resolve(vm: &Vm) -> Option<Self> {
+        let f = |t, n| field_ref(vm, t, n);
+        let slot = |t| vm.find_method(f(t, "message")?.0, "updateTooltipMessage", 1);
+        let character = f("InventoryController", "character")?;
+        Some(Self {
+            character,
+            menu: [f("Character", "menuSwapper")?, f("MenuSwapper", "menuID")?],
+            id: f("Equipment", "id")?,
+            kind: f("Equipment", "type")?,
+            level: f("Equipment", "level")?,
+            transform: vm.find_method(character.0, "checkItemTransform", 2)?,
+            inventory: f("Character", "inventory")?,
+            lists: [(f("Inventory", "inventory")?, 0), (f("Inventory", "accs")?, 10_000), (f("Inventory", "macguffins")?, 1_000_000)],
+            count: [
+                f("AllItemListController", "character")?,
+                f("AllItemListController", "totalDiscovered")?,
+                f("AllItemListController", "totalMaxxed")?,
+                f("Inventory", "itemList")?,
+                f("ItemList", "itemDropped")?,
+                f("ItemList", "itemMaxxed")?,
+            ],
+            counted: ["updateSaveListInfo", "updateDisplay"]
+                .map(|n| vm.find_method(f("AllItemListController", "totalMaxxed")?.0, n, 1))
+                .into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()?,
+            slots: [slot("ItemController")?, slot("LoadoutController")?, slot("LoadoutDisplayController")?],
+        })
+    }
+}
+
 pub(super) struct TitanChecks {
     pub(super) scope: u32,
     pub(super) character: Rc<Obj>,
@@ -147,6 +196,71 @@ impl Vm {
             num += Self::item_spec(&f, boss_id, ty, acc)?;
         }
         Some(Value::F32(num))
+    }
+
+    /// `InventoryController.itemTooltipText(item)`, asked by a slot of the Inventory page while another page is open: the slot
+    /// only keeps the text for the pointer, and opening the page writes it again. The one thing the text's code does besides,
+    /// marking an item of level 100 as maxed, is done here as the game does it. Asked by the slot's number, an item without
+    /// that mark is answered at once; the others go through the game's code, which looks for the item first.
+    pub(super) fn unseen_item_text(&mut self, base: usize) -> Option<Value> {
+        const INVENTORY: i32 = 4;
+        let f = self.item_text_fields?;
+        let item = self.slots.get(base + 1)?.clone();
+        let by_number = matches!(item, Value::I32(_));
+        let slot = self.callstack.iter().rev().nth(usize::from(!by_number))?;
+        if !f.slots.contains(slot) {
+            return None;
+        }
+        let this = self.slots.get(base)?.clone();
+        let int = |object: &Value, field| if let Value::I32(v) = read_field(object, field)? { Some(v) } else { None };
+        let character = read_field(&this, f.character)?;
+        if int(&read_field(&character, f.menu[0])?, f.menu[1])? == INVENTORY {
+            return None;
+        }
+        let item = match item {
+            Value::I32(number) => {
+                let (list, first) = f.lists.into_iter().rev().find(|(_, first)| number >= *first)?;
+                let Value::Obj(list) = read_field(&read_field(&character, f.inventory)?, list)? else { return None };
+                let list = list.x.try_borrow().ok()?;
+                let Ext::List(items) = &*list else { return None };
+                items.get((number - first) as usize)?.clone()
+            }
+            item => item,
+        };
+        let text = Value::Str("".into());
+        let (id, kind, level) = (int(&item, f.id)?, int(&item, f.kind)?, int(&item, f.level)?);
+        // the boosts (6..=8), the consumables (10) and the Death Note have a text of their own, without the mark
+        if level >= 100 && id != 288 && !matches!(kind, 6..=8 | 10) {
+            if by_number {
+                return None;
+            }
+            self.invoke(f.transform, vec![this, item]).ok()?;
+        }
+        Some(text)
+    }
+
+    /// `AllItemListController.updateEquipmentBonus`: counts the items found and maxed, then shows the totals with the game's code.
+    pub(super) fn count_items(&mut self, base: usize) -> Option<Value> {
+        let f = self.item_text_fields?;
+        let [character, found, maxed, item_list, dropped, maxxed] = f.count;
+        let this = self.slots.get(base)?.clone();
+        let lists = read_field(&read_field(&read_field(&this, character)?, f.inventory)?, item_list)?;
+        let flags = |field| -> Option<Vec<bool>> {
+            let Value::Obj(list) = read_field(&lists, field)? else { return None };
+            let list = list.x.try_borrow().ok()?;
+            let Ext::List(items) = &*list else { return None };
+            items.iter().map(|flag| if let Value::I32(flag) = flag { Some(*flag != 0) } else { None }).collect()
+        };
+        let (dropped, maxxed) = (flags(dropped)?, flags(maxxed)?);
+        let count = |flags: &[bool]| Value::I32(flags.iter().filter(|flag| **flag).count() as i32);
+        let totals = [(found, count(&dropped)), (maxed, count(maxxed.get(..dropped.len())?))];
+        for ((_, slot), total) in totals {
+            this.as_obj()?.f.borrow_mut()[slot] = total;
+        }
+        for method in f.counted {
+            self.invoke(method, vec![this.clone()]).ok()?;
+        }
+        Some(Value::Null)
     }
 
     /// One item's share, once the challenge/disabled flags are known to be off (see `equip_spec_value`).

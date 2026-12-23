@@ -312,6 +312,8 @@ impl Program {
                         "autoBoost" | "autoMerge" if typedef_name(&self.res, ti) == "InventoryController" => 24,
                         name if (name.starts_with("swap") || name == "infinityCubeAll")
                             && typedef_name(&self.res, ti) == "InventoryController" => 25,
+                        "itemTooltipText" if typedef_name(&self.res, ti) == "InventoryController" => 26,
+                        "updateEquipmentBonus" if typedef_name(&self.res, ti) == "AllItemListController" => 27,
                         _ => 0,
                     },
                 });
