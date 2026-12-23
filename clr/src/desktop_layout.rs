@@ -1385,8 +1385,18 @@ impl DesktopLayout {
                 }
             }
         }
+        // Learn: a tab's title leaves the buttons above it
+        if let Some((menu, mx)) = self.named_in(page, "How To Play Menu") {
+            if let Some((title, tx)) = self.named(&menu, mx, "Title Text") {
+                self.slide(&title, tx, [0.0, -4.0]);
+            }
+        }
         // the headings of the settings' columns
         if let Some((menu, mx)) = self.named_in(page, "Settings Menu") {
+            // this label is as wide as its column: it takes two lines, like its neighbours
+            if let Some((text, tx)) = self.named(&menu, mx, "Autoboost Recycled").and_then(|(group, gx)| self.named(&group, gx, "Tooltips Text")) {
+                self.map_rects(&text, tx, &|r| horizontal(r, left(r) + 15.0, width(r) - 30.0));
+            }
             for column in children(&menu) {
                 let Some(cx) = self.now(&column, &mx).filter(|x| framed(&go_of(&column)) && x.h > 300.0) else { continue };
                 let mut texts = vec![];
@@ -1717,8 +1727,10 @@ impl DesktopLayout {
                 } else {
                     // the scrolled part ends at the frame's inner edge; its bar sits in the frame line, at the far right
                     let inset = if has_frame { FRAME_LINE } else { 0.0 };
-                    // (without a frame the text goes to the edge: the bar moves off it)
-                    let bar_right = (x1 + if has_frame { -2.0 } else { 12.0 }).min(self.width() - 3.0);
+                    // (without a frame the text goes to the edge: the bar moves off it; so does it when the frame only cuts
+                    // the text and is not drawn, as long as it stays off the page's own frame)
+                    let drawn = !with_go(&go_of(&vp), |g| g.comps.iter().any(|c| with_comp(c, |c| c.enabled && matches!(c.k, CK::Mask { show_graphic: false })).unwrap_or(false))).unwrap_or(false);
+                    let bar_right = (x1 + if !has_frame { 12.0 } else if drawn { -2.0 } else { (self.width() - 16.0 - x1).clamp(-2.0, 5.0) }).min(self.width() - 3.0);
                     let bar = [bar_right - 8.0, (start + 4.0).max(t + 14.0), bar_right, e - 14.0];
                     // only the top and bottom take the frame's inset: the game's own texts start at the viewport's left edge
                     (bar, [x0, start.max(t + inset), (x1 - inset).min(self.width() - inset), e - inset])
@@ -1911,10 +1923,11 @@ impl DesktopLayout {
             let (mut a, mut b) = (top, top + h);
             if let Some((comp, align)) = &text {
                 // a lone text takes its real lines, placed as its anchor puts them in the rectangle
-                if let Some(real) = self.measure(vm, comp, w, id(tr).and_then(|k| self.tidy.get(&k).copied()).unwrap_or(1)) {
+                let drawn = id(tr).and_then(|k| self.tidy.get(&k).copied());
+                if let Some(real) = self.measure(vm, comp, w, drawn.unwrap_or(1)) {
                     if real + 1.0 < h {
-                        let slack = h - real;
-                        a = top + slack * (*align / 3) as f32 / 2.0;
+                        let block = if drawn.is_none() && *align >= 3 { self.measure(vm, comp, w, 0).unwrap_or(real) } else { real };
+                        a = top + text_offset(h, block, *align);
                         b = a + real;
                     }
                 }
@@ -2449,6 +2462,12 @@ fn row_map(runs: &[(RowKind, f32, f32)], sizes: &[f32], start: f32, mut at: f32)
     map
 }
 
+/// Where a text's first line starts in a rectangle `h` rows tall. `block` counts the blank lines it ends with: they are
+/// drawn, and lift a centred text.
+fn text_offset(h: f32, block: f32, align: i32) -> f32 {
+    (h - block).max(0.0) * (align / 3) as f32 / 2.0
+}
+
 fn vertical_bounds(x: Xf) -> (f32, f32) {
     let height = x.h * x.scale[1].abs();
     let top = 600.0 - (x.origin[1] + (1.0 - x.pivot[1]) * height);
@@ -2492,6 +2511,14 @@ mod tests {
         let (mut sizes, mut need) = ([10.0, 50.0, 100.0, 50.0, 10.0], 10.0);
         press_rows(&runs, &mut sizes, &mut need);
         assert_eq!((sizes, need), ([10.0, 45.0, 100.0, 45.0, 10.0], 0.0));
+    }
+
+    #[test]
+    fn a_centred_text_is_lifted_by_the_blank_lines_it_ends_with() {
+        // Learn, Blood Magic: 660 rows, as many as its rectangle; 595 without its last blank lines
+        assert_eq!(text_offset(660.0, 660.0, 4), 0.0);
+        assert_eq!(text_offset(660.0, 595.0, 4), 32.5);
+        assert_eq!((text_offset(100.0, 40.0, 1), text_offset(100.0, 40.0, 7), text_offset(40.0, 100.0, 4)), (0.0, 60.0, 0.0));
     }
 
     #[test]
