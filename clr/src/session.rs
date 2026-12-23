@@ -21,6 +21,8 @@
 //! session's save directory, which the engine reads and writes directly.
 #![deny(missing_docs)]
 
+use crate::console_mode::{self, Pad, Phase};
+use crate::gamepad::Decoder;
 use crate::render::{Renderer, Tex, ATLAS_SIZE};
 use crate::{focus, unity_api, Vm};
 use platform_api::{
@@ -104,6 +106,8 @@ struct Press {
     down: bool,
     /// Unity mouse button: 0 left, 1 right, 2 middle.
     button: i32,
+    /// A key the game reads as held during the click (console mode's shortcuts), 0 for none.
+    key: i32,
 }
 
 /// A text field the game asks the player to fill in, with its place on screen.
@@ -152,6 +156,9 @@ pub struct Session {
     using_focus: bool,
     presses: VecDeque<Press>,
     texture: Option<Rc<Tex>>,
+    gamepad: Decoder,
+    held_key: i32,
+    console: bool,
 }
 
 impl Session {
@@ -187,6 +194,9 @@ impl Session {
             using_focus: false,
             presses: VecDeque::new(),
             texture: None,
+            gamepad: Decoder::default(),
+            held_key: 0,
+            console: false,
         };
         session.resize(config.width.max(1), config.height.max(1));
         Ok(session)
@@ -321,9 +331,13 @@ impl Session {
         self.vm.hosted_export(slot)
     }
 
-    /// Pixels per game pixel, and the vertical offset that centres the 960 x 600 screen.
-    fn view(&self) -> (f32, f32) {
+    /// Device pixels per game pixel, and the empty device pixels above the picture. Follows the console mode's scale.
+    pub fn view(&self) -> (f32, f32) {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        if self.console {
+            let (scale, rows, _) = console_mode::view(&self.vm, w, h);
+            return (scale, ((h - rows * scale) / 2.0).max(0.0));
+        }
         let scale = (w / GAME_WIDTH).min(h / GAME_HEIGHT);
         (scale, (h - GAME_HEIGHT * scale) / 2.0)
     }
@@ -340,17 +354,91 @@ impl Session {
         }
     }
 
+    /// Follows the console mode setting and its scale.
+    fn fit_view(&mut self) {
+        let was = std::mem::replace(&mut self.console, console_mode::sync(&mut self.vm));
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        if self.console {
+            let (_, _, width) = console_mode::fit_screen(&mut self.vm, w, h);
+            self.vm.eng.desktop_layout.set_width(width);
+        } else if was {
+            self.gamepad.reset();
+            self.vm.eng.desktop_layout.set_width(w / self.view().0);
+        }
+    }
+
+    /// One frame of gamepad state: the button bits of [`crate::gamepad::button`] and the sticks in -1..1 (x to the right, y
+    /// towards the bottom); `seconds` is the time since the previous call. The engine decodes taps, holds, repeats and dead
+    /// zones, and drives the console mode or the plain focus navigation. Call it once per display frame while a gamepad is
+    /// connected, and not while the host edits a text field.
+    pub fn gamepad(&mut self, state: crate::gamepad::State, seconds: f32) {
+        let dropdown = self.vm.dropdown_is_open();
+        for pad in self.gamepad.update(state, seconds, dropdown, self.console) {
+            match pad {
+                _ if self.console => self.console_input(pad),
+                Pad::Dir('u') => self.action(Action::Up),
+                Pad::Dir('d') => self.action(Action::Down),
+                Pad::Dir('l') => self.action(Action::Left),
+                Pad::Dir(_) => self.action(Action::Right),
+                Pad::Activate => self.action(Action::Activate),
+                Pad::Back => self.action(Action::Back),
+                Pad::Prev => self.action(Action::Prev),
+                Pad::Next => self.action(Action::Next),
+                Pad::Scroll(dx, dy) => self.scroll(dx, dy),
+                _ => {}
+            }
+        }
+    }
+
+    fn console_input(&mut self, pad: Pad) {
+        // the host edits a text: only the end of a held menu list still counts, or the list would stay open
+        if self.vm.eng.text_req.is_some() && pad != Pad::HoldEnd {
+            return;
+        }
+        let Some(mut console) = self.vm.eng.console.take() else {
+            return;
+        };
+        let click = console.input(&mut self.vm, pad);
+        self.vm.eng.console = Some(console);
+        self.using_focus = true;
+        if let Some(c) = click {
+            let press = |down| Press {
+                at: (c.x, c.y),
+                from_device: false,
+                down,
+                button: c.button,
+                key: c.key,
+            };
+            if c.phase != Phase::Release {
+                self.presses.push_back(press(true));
+            }
+            if c.phase != Phase::Press {
+                self.presses.push_back(press(false));
+            }
+        }
+    }
+
     fn pointer_in_game(&self) -> (f32, f32) {
         if self.using_focus {
-            focus::pointer(&self.vm).unwrap_or((-1.0, -1.0))
+            console_mode::hover_point(&self.vm).unwrap_or((-1.0, -1.0))
         } else {
             self.to_game(self.pointer.x, self.pointer.y)
         }
     }
 
     fn tick(&mut self) {
+        if self.held_key != 0 && !self.vm.eng.mouse_down {
+            self.vm
+                .eng
+                .keys_down
+                .remove(&std::mem::take(&mut self.held_key));
+        }
         match self.presses.pop_front() {
             Some(press) => {
+                if press.down && press.key != 0 {
+                    self.held_key = press.key;
+                    self.vm.eng.keys_down.insert(press.key);
+                }
                 self.vm.eng.mouse = if press.from_device {
                     self.to_game(press.at.0, press.at.1)
                 } else {
@@ -376,6 +464,7 @@ impl Engine for Session {
         let (scale, _) = self.view();
         self.vm.eng.desktop_layout.set_width(width as f32 / scale);
         self.renderer.resize(width as usize, height as usize, false);
+        self.fit_view();
         self.renderer.prepare_layout(&mut self.vm);
     }
 
@@ -384,6 +473,7 @@ impl Engine for Session {
         for _ in 0..self.clock.advance(seconds) {
             self.tick();
         }
+        self.fit_view();
     }
 
     fn set_pointer(&mut self, pointer: Pointer) {
@@ -398,6 +488,7 @@ impl Engine for Session {
                 from_device: true,
                 down: pointer.down,
                 button: 0,
+                key: 0,
             });
         }
         self.pointer = pointer;
@@ -421,12 +512,24 @@ impl Engine for Session {
                 from_device: true,
                 down,
                 button,
+                key: 0,
             });
         }
     }
 
     fn reset_input(&mut self) {
         self.presses.clear();
+        self.gamepad.reset();
+        if self
+            .vm
+            .eng
+            .console
+            .as_ref()
+            .is_some_and(|console| console.holds())
+        {
+            self.console_input(Pad::Back); // closes a held menu list, puts a carried item back
+            self.presses.clear();
+        }
         self.using_focus = false;
         focus::clear(&mut self.vm);
         self.pointer = Pointer::NONE;
@@ -439,6 +542,7 @@ impl Engine for Session {
                 from_device: true,
                 down: false,
                 button,
+                key: 0,
             });
         }
     }
@@ -446,6 +550,18 @@ impl Engine for Session {
     fn action(&mut self, action: Action) {
         if self.vm.eng.text_req.is_some() {
             return;
+        }
+        if self.console {
+            return self.console_input(match action {
+                Action::Up => Pad::Dir('u'),
+                Action::Down => Pad::Dir('d'),
+                Action::Left => Pad::Dir('l'),
+                Action::Right => Pad::Dir('r'),
+                Action::Activate => Pad::Activate,
+                Action::Back => Pad::Back,
+                Action::Prev => Pad::Prev,
+                Action::Next => Pad::Next,
+            });
         }
         self.using_focus = true;
         let (click, _) = focus::pad_action(&mut self.vm, action.code(), false);
@@ -455,12 +571,14 @@ impl Engine for Session {
                 from_device: false,
                 down: true,
                 button: 0,
+                key: 0,
             });
             self.presses.push_back(Press {
                 at,
                 from_device: false,
                 down: false,
                 button: 0,
+                key: 0,
             });
         }
     }
@@ -472,10 +590,23 @@ impl Engine for Session {
 
     fn wheel(&mut self, x: f32, y: f32, notches: f32) {
         self.vm.eng.mouse = self.to_game(x, y);
-        self.vm.scroll_wheel(notches.clamp(-30.0, 30.0));
+        let notches = notches.clamp(-30.0, 30.0);
+        // console mode: a part it squeezed scrolls first (a game list keeps its own scrolling inside)
+        if let Some(mut console) = self.vm.eng.console.take() {
+            let (mx, my) = self.vm.eng.mouse;
+            let taken = console.wheel(&mut self.vm, mx, my, notches);
+            self.vm.eng.console = Some(console);
+            if taken {
+                return;
+            }
+        }
+        self.vm.scroll_wheel(notches);
     }
 
     fn scroll(&mut self, dx: f32, dy: f32) {
+        if self.console {
+            return self.console_input(Pad::Scroll(dx, dy));
+        }
         self.using_focus = true;
         focus::scroll(&mut self.vm, dx.clamp(-90.0, 90.0), dy.clamp(-90.0, 90.0));
     }
