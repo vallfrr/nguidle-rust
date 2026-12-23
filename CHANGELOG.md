@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.25] - 2026-12-23
+
 - `serde_json` 1.0.157: fixes three published vulnerabilities (RUSTSEC-2026-0649, 0650 and 0659).
 - The Linux release is packed by a fixed, verified version of `appimagetool`, and the repository check refuses a player's save or profile database, whatever its name.
 - Developer mode: `set` fills whole lists (`list[*]`, `list[3]`) and takes values from the game (`@Type.field`); `dev/complete.steps` unlocks and fills every screen.
