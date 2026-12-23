@@ -127,12 +127,15 @@ pub(crate) fn prepare_startup_fonts() -> Option<std::thread::JoinHandle<Vec<(Str
     }).ok()
 }
 
-/// Reads the small pictures of hidden pages on a worker thread, so that opening a page does not wait for them.
+/// Reads pictures on a worker thread, so that opening a page does not wait for them: the small ones of hidden pages ahead, the
+/// large ones (a boss, a scenery) once their page is shown, which draws them as soon as they are there.
 struct ReadAhead {
-    ask: std::sync::mpsc::Sender<String>,
+    /// a picture, and whether a page on the screen waits for it
+    ask: std::sync::mpsc::Sender<(String, bool)>,
     asked: std::collections::HashSet<String>,
-    done: std::sync::mpsc::Receiver<(String, Tex)>,
-    ready: HashMap<String, Tex>,
+    shown: std::collections::HashSet<String>,
+    done: std::sync::mpsc::Receiver<(String, Option<Tex>)>,
+    ready: HashMap<String, Option<Tex>>,
 }
 
 impl ReadAhead {
@@ -142,31 +145,48 @@ impl ReadAhead {
     const BUDGET: usize = 8 << 20;
 
     fn start() -> Option<Self> {
-        let (ask, asks) = std::sync::mpsc::channel::<String>();
+        let (ask, asks) = std::sync::mpsc::channel::<(String, bool)>();
         let (send, done) = std::sync::mpsc::channel();
         std::thread::Builder::new().name("ngu-pictures".into()).stack_size(512 * 1024).spawn(move || {
             let mut read = 0;
-            for key in asks {
-                let Some(texture) = read_texture(&key) else { continue };
-                read += texture.px.len();
-                if send.send((key, texture)).is_err() || read > Self::BUDGET {
+            let mut queue = std::collections::VecDeque::new();
+            while let Some(first) = queue.pop_front().or_else(|| asks.recv().ok()) {
+                queue.push_front(first);
+                queue.extend(asks.try_iter());
+                let next = queue.iter().position(|(_, shown)| *shown).unwrap_or(0);
+                let Some((key, shown)) = queue.remove(next) else { continue };
+                queue.retain(|(other, _)| *other != key);
+                if !shown && read > Self::BUDGET {
+                    continue;
+                }
+                let texture = read_texture(&key);
+                if !shown {
+                    read += texture.as_ref().map_or(0, |t| t.px.len());
+                }
+                if send.send((key, texture)).is_err() {
                     return;
                 }
             }
         }).ok()?;
-        Some(Self { ask, asked: Default::default(), done, ready: HashMap::new() })
+        Some(Self { ask, asked: Default::default(), shown: Default::default(), done, ready: HashMap::new() })
     }
 
     fn ask(&mut self, key: String) {
         if !self.asked.contains(&key) {
-            let _ = self.ask.send(key.clone()); // the worker stops once its budget is spent
+            let _ = self.ask.send((key.clone(), false));
             self.asked.insert(key);
         }
     }
 
     fn take(&mut self, key: &str) -> Option<Tex> {
         self.ready.extend(self.done.try_iter());
-        self.ready.remove(key)
+        self.ready.remove(key).flatten()
+    }
+
+    /// Whether a picture of the page shown is still being read.
+    fn waits(&mut self, key: &str) -> bool {
+        self.ready.extend(self.done.try_iter());
+        !self.ready.contains_key(key) && (!self.shown.insert(key.to_string()) || self.ask.send((key.to_string(), true)).is_ok())
     }
 }
 
@@ -338,6 +358,8 @@ pub struct Renderer {
     console_bar: Option<ConsoleBarArt>,
     console_bar_theme: Option<i32>,
     ahead: Option<ReadAhead>,
+    /// pictures left out so far because they are still being read: what they belong to is drawn again until they are there
+    left_out: u32,
     drawing_overlay: bool,
     /// scroll bars to paint once the whole page is drawn (they sit in the frame line, over the page's frame pieces)
     bars: Vec<Value>,
@@ -406,6 +428,7 @@ impl Renderer {
             console_bar: None,
             console_bar_theme: None,
             ahead: crate::host_platform::host_tuning().loading_workers.then(ReadAhead::start).flatten(),
+            left_out: 0,
             drawing_overlay: false,
             bars: vec![],
             subframe_seconds: 0.0,
@@ -809,7 +832,7 @@ impl Renderer {
             return;
         }
         let graphic_clip = self.graphic_clip(vm, tr, clip);
-        let start = self.quads.len();
+        let (start, left_out) = (self.quads.len(), self.left_out);
         let mut child_clip = clip;
         // Selectable with ColorTint transition: state colour (Unity: normal / hover / press / select / disabled)
         // multiplied with its target graphic's. ponytail: instant change (Unity fades over 0.1 s), colorMultiplier ignored (1).
@@ -962,10 +985,11 @@ impl Renderer {
         if pushed {
             self.tints.pop();
         }
-        // memorise the subtree
+        // memorise the subtree, unless a picture of it is still missing
+        let whole = self.left_out == left_out;
         with_go(&go, |g| {
-            g.dirty = false;
-            if cacheable {
+            g.dirty = !whole;
+            if cacheable && whole {
                 g.cache = Some(Box::new(NodeCache { gen, key, clip: ck, quads: Rc::new(self.quads[start..].to_vec()) }));
             } else {
                 g.cache = None;
@@ -1132,6 +1156,12 @@ impl Renderer {
         let (tex, rect, border, ppu) = match sprite(im) {
             Some((key, r, b, p)) => {
                 let key = self.tex_key(key);
+                // a frame is part of the page and comes with it
+                let large = r[2] * r[3] > ReadAhead::PIXELS && b.iter().all(|side| *side <= 0.0);
+                if large && !self.tex_ids.contains_key(&key) && self.ahead.as_mut().is_some_and(|ahead| ahead.waits(&key)) {
+                    self.left_out += 1;
+                    return;
+                }
                 (self.tex(&dir, &key), r, b, p)
             }
             None => (None, [0.0; 4], [0.0; 4], 100.0),
@@ -1871,5 +1901,24 @@ mod sharp_tests {
         }
         assert!(sharp_texel(2.95, 0.25) > 2.5 && sharp_texel(2.95, 0.25) < 3.5);
         assert_eq!(sharp_texel(3.2, 0.25), 3.5);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReadAhead;
+
+    /// A page waits for its large picture without stopping, and draws on when the picture does not exist.
+    #[test]
+    fn a_page_waits_for_a_picture_only_until_it_was_read() {
+        let mut ahead = ReadAhead::start().unwrap();
+        ahead.ask("hidden".into());
+        assert!(ahead.waits("no such picture"));
+        let start = std::time::Instant::now();
+        while ahead.waits("no such picture") {
+            assert!(start.elapsed().as_secs() < 10, "never answered");
+            std::thread::yield_now();
+        }
+        assert!(ahead.take("no such picture").is_none());
     }
 }
