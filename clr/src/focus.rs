@@ -230,9 +230,11 @@ pub fn reachability(vm: &mut Vm) -> (usize, Vec<String>) {
     (controls.len(), missing)
 }
 
-/// Whether the control can be picked up and dropped (an item of the inventory, a loadout slot).
+/// Whether the control can be picked up and dropped (an item of the inventory, a loadout slot): it handles the drag itself. The
+/// list a button lies in, a list and a slider take drags too, but there cross is a plain click.
 pub(crate) fn draggable(vm: &mut Vm, go: &Value) -> bool {
-    !go.is_null() && !vm.find_ev_handler(go, Ev::Drag).is_null()
+    let list_or_slider = |c: &Value| with_comp(c, |c| c.enabled && matches!(&c.k, CK::ScrollRect { .. } | CK::Sel(_))) == Some(true);
+    !with_go(go, |g| g.comps.iter().any(list_or_slider)).unwrap_or(true) && vm.has_handler(go, Ev::Drag)
 }
 
 /// Whether the focused control sits inside a scrollable list (the right stick then scrolls that list).

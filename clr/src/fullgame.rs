@@ -363,16 +363,21 @@ fn pad(vm: &mut Vm, input: crate::console_mode::Pad) -> Option<crate::console_mo
     vm.eng.console = Some(console);
     crate::console_mode::sync(vm);
     if let Some(k) = click {
-        // the shell delivers a click over two steps
+        // the shell delivers a whole click over two steps, and only the half asked for when an item is picked up or dropped
+        use crate::console_mode::Phase;
         vm.eng.mouse = (k.x, k.y);
         vm.eng.mouse_button = k.button;
-        vm.eng.mouse_down = true;
-        vm.eng.mouse_down_edge = true;
-        frames(vm, 1);
-        vm.eng.mouse_down = false;
-        vm.eng.mouse_up_edge = true;
-        frames(vm, 1);
-        vm.eng.mouse_button = 0;
+        if k.phase != Phase::Release {
+            vm.eng.mouse_down = true;
+            vm.eng.mouse_down_edge = true;
+            frames(vm, 1);
+        }
+        if k.phase != Phase::Press {
+            vm.eng.mouse_down = false;
+            vm.eng.mouse_up_edge = true;
+            frames(vm, 1);
+            vm.eng.mouse_button = 0;
+        }
     }
     for _ in 0..4 {
         crate::console_mode::sync(vm);
@@ -483,17 +488,24 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     r.check("lists open at their top and stop at their end",
         ends.iter().all(|(top, end)| top.is_some_and(|t| t.0 < 0.5) && end.is_some_and(|e| e.0 <= e.1 + 0.5)), format!("{ends:?}"));
     // every control of every menu can be reached with the d-pad from the first one
-    let (mut total, mut lost) = (0, vec![]);
+    let (mut total, mut lost, mut held) = (0, vec![], vec![]);
     for menu in 0..58 {
         crate::autoplay::swap_menu(vm, menu);
         frames(vm, 4);
         crate::console_mode::fit_screen(vm, 960.0, 544.0);
         crate::desktop_layout::rebuild(vm);
+        // cross clicks whole on every button and field; it only picks up the inventory's items
+        for control in crate::focus::collect(vm) {
+            if control.kind != "zone" && crate::focus::draggable(vm, &control.go) {
+                held.push(format!("{menu}:{}", control.label));
+            }
+        }
         let (all, missing) = crate::focus::reachability(vm);
         total += all;
         lost.extend(missing.into_iter().map(|m| format!("{menu}:{m}")));
     }
     r.check("controller reach", lost.len() <= 5, format!("{} of {total} controls out of the d-pad's reach {}", lost.len(), lost.join(" ")));
+    r.check("cross clicks buttons", held.is_empty(), format!("{} buttons taken for an item to carry {}", held.len(), held.join(" ")));
     r.check("controller steps without exception", vm.eng.exceptions == before, format!("{} reported", vm.eng.exceptions - before));
     steps(vm, &["menu,0"]);
 }

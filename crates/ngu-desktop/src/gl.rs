@@ -4,6 +4,7 @@
 //! Input: every key goes to the game (original behaviour) unless F1 toggled focus navigation; F11 toggles fullscreen.
 use crate::actions::{apply, console_pad, Action, MenuShoulder};
 use crate::{layout, Options, LOGIC_DT, VIRT_H, VIRT_W};
+use clr::console_mode::{Click, Phase};
 use clr::render::{Quad, Renderer, ATLAS_SIZE, TEX_ATLAS, TEX_WHITE};
 use clr::Vm;
 use miniquad::*;
@@ -97,8 +98,12 @@ struct Stage {
     typed: Vec<char>,
     text_buf: String,
     /// synthetic clicks: engine-space point and mouse button
-    pending: Vec<(f32, f32, i32)>,
+    /// gamepad and focus clicks to perform: (where and how, `true` for the press), one a logic step
+    pending: Vec<(Click, bool)>,
+    /// a click was pressed and its release is the next one
     synth_phase: u8,
+    /// key held for the click being performed (console mode's shortcuts), 0 for none
+    click_key: i32,
     perf: bool,
     p: [f32; 4],
     update_ms: f32,
@@ -185,6 +190,7 @@ impl Stage {
             text_buf: String::new(),
             pending: vec![],
             synth_phase: 0,
+            click_key: 0,
             perf: std::env::var("NGU_PERF").is_ok() && o.fps > 0,
             update_ms: 0.0,
             p: [0.0; 4],
@@ -251,14 +257,20 @@ impl Stage {
         if let Some(mut console) = self.vm.eng.console.take() {
             let click = console.input(self.vm, console_pad(action));
             self.vm.eng.console = Some(console);
-            // the window clicks whole: picking up and putting down (Phase) are for the consoles
-            if let Some(c) = click.filter(|c| c.phase != clr::console_mode::Phase::Release) {
-                self.pending.push((c.x, c.y, c.button));
-            }
+            self.queue(click);
             return;
         }
-        if let Some((x, y)) = apply(self.vm, action) {
-            self.pending.push((x, y, 0));
+        let click = apply(self.vm, action).map(|(x, y)| Click { x, y, button: 0, phase: Phase::Full, key: 0 });
+        self.queue(click);
+    }
+
+    fn queue(&mut self, click: Option<Click>) {
+        let Some(c) = click else { return };
+        if c.phase != Phase::Release {
+            self.pending.push((c, true));
+        }
+        if c.phase != Phase::Press {
+            self.pending.push((c, false));
         }
     }
 
@@ -469,22 +481,25 @@ impl EventHandler for Stage {
         let steps = self.clock.advance(gap);
         self.last = now;
         for _ in 0..steps {
-            if let Some(&(x, y, button)) = self.pending.first() {
-                if self.synth_phase == 0 {
-                    self.vm.eng.mouse = (x, y);
-                    self.vm.eng.mouse_button = button;
-                    self.vm.eng.mouse_down = true;
-                    self.vm.eng.mouse_down_edge = true;
-                    self.synth_phase = 1;
+            let eng = &mut self.vm.eng;
+            if self.click_key != 0 && !eng.mouse_down {
+                eng.keys_down.remove(&std::mem::take(&mut self.click_key));
+            }
+            if !self.pending.is_empty() {
+                let (click, down) = self.pending.remove(0);
+                eng.mouse = (click.x, click.y);
+                eng.mouse_button = click.button;
+                eng.mouse_down = down;
+                if down {
+                    eng.mouse_down_edge = true;
                 } else {
-                    self.vm.eng.mouse_down = false;
-                    self.vm.eng.mouse_up_edge = true;
-                    self.synth_phase = 0;
-                    self.pending.remove(0);
-                    if self.pending.is_empty() {
-                        self.vm.eng.mouse_button = 0;
-                    }
+                    eng.mouse_up_edge = true;
                 }
+                if down && click.key != 0 {
+                    eng.keys_down.insert(click.key);
+                    self.click_key = click.key;
+                }
+                self.synth_phase = u8::from(down && !self.pending.is_empty());
             }
             self.vm.frame(LOGIC_DT);
         }

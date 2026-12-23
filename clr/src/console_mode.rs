@@ -855,6 +855,11 @@ impl Console {
         None
     }
 
+    /// Whether the menu list is held open or an item is carried: what a host that loses the focus must end.
+    pub(crate) fn holds(&self) -> bool {
+        self.hold || self.carrying.is_some()
+    }
+
     /// Applies a controller input; returns the click to perform, if any.
     pub fn input(&mut self, vm: &mut Vm, pad: Pad) -> Option<Click> {
         if crate::numpad::is_open(vm) {
