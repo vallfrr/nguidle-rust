@@ -199,6 +199,7 @@ pub extern "C" fn ngu_init(data_dir: *const c_char, dev_w: i32, dev_h: i32) -> i
             render_ms: 6.0, tick_ms: 8.0, cur_tick_ms: 0.0, need_emit: true, extra_steps: 0, emit_seq: 0,
         });
     }
+    crate::assets::log_in_background();
     0
 }
 

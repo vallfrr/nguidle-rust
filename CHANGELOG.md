@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fix: on the Vita, a line written to `log.txt` during play no longer holds the game when the memory card is slow (up to 6.6 s seen).
 - Fix: in console mode at the 100 % text size, the last column of the bag lay over the others and two items hung under the grid.
 - Published files carry a signed proof of where they were built (`gh attestation verify <file> --repo vallfrr/nguidle-rust`).
 

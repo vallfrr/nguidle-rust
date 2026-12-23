@@ -10,7 +10,12 @@ struct Pak {
 
 static PAK: Mutex<Option<Pak>> = Mutex::new(None);
 static DIR: Mutex<String> = Mutex::new(String::new());
-static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+static LOG: Mutex<Option<Log>> = Mutex::new(None);
+
+enum Log {
+    File(std::fs::File),
+    Worker(std::sync::mpsc::Sender<String>),
+}
 
 /// `dir`: data folder. If `dir/ngu.pak` exists it is used.
 pub fn init(dir: &str) {
@@ -75,16 +80,27 @@ pub fn read_string(rel: &str) -> Option<String> {
 
 pub fn set_log(path: &str) {
     if let Ok(f) = std::fs::File::create(path) {
-        *LOG.lock().unwrap() = Some(f);
+        *LOG.lock().unwrap() = Some(Log::File(f));
+    }
+}
+
+/// From now on a worker thread writes the log: a memory card can hold one line for several seconds, and the game with it.
+/// Until this call each line is on the storage when `log` returns, so a failed start leaves its reason.
+pub fn log_in_background() {
+    let mut log = LOG.lock().unwrap();
+    let Some(Log::File(mut file)) = log.take() else { return };
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let worker = std::thread::Builder::new().name("ngu-log".into()).stack_size(64 * 1024);
+    if worker.spawn(move || receiver.iter().for_each(|line| drop(writeln!(file, "{line}")))).is_ok() {
+        *log = Some(Log::Worker(sender));
     }
 }
 
 pub fn log(s: &str) {
-    if let Some(f) = LOG.lock().unwrap().as_mut() {
-        let _ = writeln!(f, "{}", s);
-        let _ = f.flush();
-    } else {
-        eprintln!("{}", s);
+    match LOG.lock().unwrap().as_mut() {
+        Some(Log::File(f)) => drop(writeln!(f, "{s}")),
+        Some(Log::Worker(sender)) => drop(sender.send(s.to_string())),
+        None => eprintln!("{s}"),
     }
 }
 
@@ -97,6 +113,25 @@ macro_rules! elog {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_worker_keeps_every_line_in_order() {
+        let path = std::env::temp_dir().join(format!("ngu-log-{}.txt", std::process::id()));
+        super::set_log(path.to_str().unwrap());
+        super::log("first");
+        super::log_in_background();
+        super::log("second");
+        super::log("third");
+        *super::LOG.lock().unwrap() = None;
+        // other tests may log meanwhile
+        let lines = || std::fs::read_to_string(&path).unwrap().lines().filter(|l| ["first", "second", "third"].contains(l)).count();
+        let start = std::time::Instant::now();
+        while lines() < 3 && start.elapsed().as_secs() < 10 { std::thread::yield_now(); }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.find("first") < text.find("second") && text.find("second") < text.find("third"), "{text}");
+        assert_eq!(lines(), 3);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn a_file_larger_than_the_archive_is_left_out() {
         let mut b = b"NGUPAK1\0".to_vec();
