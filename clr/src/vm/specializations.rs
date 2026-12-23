@@ -7,6 +7,12 @@ pub(super) struct WishTickFields {
     pub(super) entries: (u32, usize),
     pub(super) wish_type: u32,
     pub(super) resources: [usize; 3],
+    controller: u32,
+    level: usize,
+    progress: usize,
+    on: (u32, usize),
+    speed: u32,
+    max_level: u32,
 }
 
 impl WishTickFields {
@@ -21,6 +27,12 @@ impl WishTickFields {
             entries: field("Wishes", "wishes")?,
             wish_type,
             resources: [energy, field("Wish", "magic")?.1, field("Wish", "res3")?.1],
+            controller: character.0,
+            level: field("Wish", "level")?.1,
+            progress: field("Wish", "progress")?.1,
+            on: field("Wishes", "wishesOn")?,
+            speed: vm.find_method(character.0, "progressPerTick", 2)?,
+            max_level: vm.find_method(character.0, "maxWishLevel", 2)?,
         })
     }
 
@@ -412,6 +424,39 @@ impl Vm {
             items[slot] = value;
         }
         training.as_obj()?.f.borrow_mut()[f.total.1] = Value::I64(total.wrapping_add(gained));
+        Some(Value::Null)
+    }
+
+    /// `updateAllWishes` when no wish ends: the wishes at work advance, the others (two hundred of them) are not looked at
+    /// one by one. Everything is computed before the first write, so that the game can still do it all itself.
+    pub(super) fn advance_wishes(&mut self, base: usize) -> Option<Value> {
+        let this = self.slots.get(base)?.clone();
+        let f = self.wish_tick_fields.as_ref()?;
+        if this.as_obj()?.ty != f.controller { return None; }
+        let wishes = read_field(&read_field(&this, f.character)?, f.wishes)?;
+        if matches!(read_field(&wishes, f.on)?, Value::I32(0)) { return None; }
+        let (speed, max_level, level, progress) = (f.speed, f.max_level, f.level, f.progress);
+        let working: Vec<(i32, Rc<Obj>)> = {
+            let entries = f.entries(&this)?;
+            let entries = entries.x.try_borrow().ok()?;
+            let Ext::List(entries) = &*entries else { return None };
+            entries.iter().zip(0..).filter(|(wish, _)| !f.unallocated(wish)).map(|(wish, id)| Some((id, wish.as_obj()?.clone()))).collect::<Option<_>>()?
+        };
+        let mut advanced = Vec::with_capacity(working.len());
+        for (id, wish) in working {
+            let Value::F32(gain) = self.invoke(speed, [this.clone(), Value::I32(id)]).ok()? else { return None };
+            let Value::I64(most) = self.invoke(max_level, [this.clone(), Value::I32(id)]).ok()? else { return None };
+            let fields = wish.f.try_borrow().ok()?;
+            let (Value::I32(level), Value::F32(progress)) = (fields.get(level)?, fields.get(progress)?) else { return None };
+            if !(gain > 0.0) || i64::from(*level) >= most { continue; }
+            let next = progress + gain;
+            if !(next < 1.0) { return None; }
+            drop(fields);
+            advanced.push((wish, next));
+        }
+        for (wish, next) in advanced {
+            wish.f.borrow_mut()[progress] = Value::F32(next);
+        }
         Some(Value::Null)
     }
 

@@ -80,6 +80,8 @@ pub struct Vm {
     ngu_speed: Option<Value>,
     /// The bonuses read by the updateNGU that just ran, with nothing else since: they are the same for the next NGU.
     ngu_bonuses: Vec<(u32, Value)>,
+    /// Which updates may read them again: 1 for the NGU and the resource bars, 2 for the augments and the blood magic, 0 for none.
+    bonus_updates: u8,
     /// Instructions of the last two inventory refreshes since an automatic boost or merge started or moved an item.
     inventory_refreshes: [Option<u64>; 2],
     effective_boss_fields: Option<[(u32, usize); 3]>,
@@ -135,6 +137,7 @@ impl Vm {
             achievement_stats: None,
             ngu_speed: None,
             ngu_bonuses: vec![],
+            bonus_updates: 0,
             inventory_refreshes: [None; 2],
             effective_boss_fields: None,
             augment_cost_fields: None,
@@ -437,8 +440,14 @@ impl Vm {
             let mi = &self.prog.methods[mid as usize];
             eprintln!("[call] {}::{}", self.types[mi.owner as usize].name, mi.name);
         }
-        if !self.ngu_bonuses.is_empty() && self.callstack.is_empty() && !matches!(self.prog.methods[mid as usize].guard, 33 | 36 | 37) {
-            self.ngu_bonuses.clear();
+        if self.callstack.is_empty() {
+            let updates = match self.prog.methods[mid as usize].guard {
+                33 | 36 | 37 => 1,
+                40 => 2,
+                _ => 0,
+            };
+            if updates == 0 || updates != self.bonus_updates { self.ngu_bonuses.clear(); }
+            self.bonus_updates = updates;
         }
         let base = self.slots.len();
         self.slots.extend(args);
@@ -550,8 +559,10 @@ impl Vm {
             _ if guard_off(34) => false,
             _ if guard == 34 => ngu(&self.callstack),
             Some((speed, callers)) if method(speed).guard == 34 => ngu(callers),
-            // the energy, magic or resource 3 bar, or the text it writes
-            _ => matches!(self.callstack.len(), 1 | 2) && self.callstack.iter().all(|id| method(id).guard == 37),
+            // the energy, magic or resource 3 bar and the text it writes (37), the hacks (39), an augment or a blood ritual (40)
+            _ => self.callstack.first().map(|id| method(id).guard).is_some_and(|update| {
+                matches!(update, 37 | 39 | 40) && self.callstack.iter().all(|id| method(id).guard == update)
+            }),
         }
     }
 
@@ -601,6 +612,11 @@ impl Vm {
                     }
                     None
                 }
+                // a hack writes its text when it levels: the bonus one of them gives to the speed of all may have changed
+                39 if mi.name == "checkTextUpdate" => {
+                    self.ngu_bonuses.clear();
+                    None
+                }
                 34 if shared => self.ngu_speed.clone(),
                 // Nothing these bonuses read changes between two NGU updated one after the other: none depends on the levels
                 // and progress these updates raise (energyNGUBonus and magicNGUBonus do: see 33), nor on the energy, magic
@@ -646,6 +662,7 @@ impl Vm {
                 3 if self.wish_tick_fields.as_ref().and_then(|fields| {
                     fields.all_idle(self.slots.get(base)?)
                 }) == Some(true) => Some(Value::Null),
+                3 => self.advance_wishes(base),
                 5 | 6 if self.is_titan_stat_eligibility(base) => {
                     let stat = (mi.guard - 5) as usize;
                     let checks = self.titan_checks.as_ref().unwrap();
@@ -1120,9 +1137,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=38) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=40) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 39] = [const { std::sync::atomic::AtomicU64::new(0) }; 39];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 41] = [const { std::sync::atomic::AtomicU64::new(0) }; 41];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {
