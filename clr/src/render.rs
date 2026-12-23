@@ -581,6 +581,7 @@ impl Renderer {
                 crate::elog!("  racine {:<28} {:>5} quads {:>9.3?}", n, self.quads.len() - q0, t0.elapsed());
             }
         }
+        self.uncover_selection(vm, full);
         for owner in std::mem::take(&mut self.bars) {
             self.draw_console_bar(vm, &owner);
         }
@@ -954,14 +955,9 @@ impl Renderer {
         // slots, toggles) gets a frame in the same colour instead, over its children
         let own_graphic = focused_graphic.as_ref().is_some_and(|g| comps.iter().any(|c| same(c, g)) && with_comp(g, |k| {
             k.enabled && matches!(&k.k, CK::Image(i) | CK::RawImage(i) if i.color[3] > 0.05 && !i.sprite.is_null())
-        }).unwrap_or(false));
+        }).unwrap_or(false)) && with_go(&go, |g| g.name != "BadgeButton").unwrap_or(true); // (a black picture: gold on it is black)
         if same(&go, &vm.eng.focus) && !own_graphic {
-            let t = 3.0 / (self.scale * x.scale[0].abs()).max(1e-3);
-            let (l, b, w, h) = (-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h);
-            let gold = [1.0, 0.85, 0.37, 1.0];
-            for r in [[l, b, w, t], [l, b + h - t, w, t], [l, b, t, h], [l + w - t, b, t, h]] {
-                self.quad(&x, r, None, [0.0; 4], gold, graphic_clip);
-            }
+            self.selection_frame(&x, graphic_clip);
         }
         if pushed {
             self.tints.pop();
@@ -975,6 +971,45 @@ impl Renderer {
                 g.cache = None;
             }
         });
+    }
+
+    /// The selection of a control that shows no highlight of its own (the cells of the grids, the check boxes): a white line between
+    /// two dark ones, which stands out from the coloured frames of the game's cells, and a little of the highlight's gold inside.
+    fn selection_frame(&mut self, x: &Xf, clip: Clip) {
+        let px = 1.0 / (self.scale * x.scale[0].abs()).max(1e-3);
+        let (l, b, w, h) = (-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h);
+        self.quad(x, [l, b, w, h], None, [0.0; 4], [1.0, 0.85, 0.37, 0.25], clip);
+        for (out, t, color) in [(2.0, 7.0, [0.1, 0.1, 0.1, 1.0]), (0.5, 4.0, [1.0, 1.0, 1.0, 1.0])] {
+            let (l, b, w, h, t) = (l - out * px, b - out * px, w + 2.0 * out * px, h + 2.0 * out * px, t * px);
+            for r in [[l, b, w, t], [l, b + h - t, w, t], [l, b, t, h], [l + w - t, b, t, h]] {
+                self.quad(x, r, None, [0.0; 4], color, clip);
+            }
+        }
+    }
+
+    /// A picture may lie over the selection's highlight (the wishes, the Bottomless Pit): it then gets the frame, above that
+    /// picture. Not under a window: presses reach the window.
+    fn uncover_selection(&mut self, vm: &mut Vm, clip: Clip) {
+        if vm.eng.focus.is_null() {
+            return;
+        }
+        let transform = transform_of(&vm.eng.focus);
+        let x = view_xf(vm, &transform);
+        let bounds = |p: &[[f32; 2]; 4]| p.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]);
+        let (o, u, v) = self.corners(&x, [-x.pivot[0] * x.w, -x.pivot[1] * x.h, x.w, x.h]);
+        let me = bounds(&[o, [o[0] + u[0], o[1] + u[1]], [o[0] + u[0] + v[0], o[1] + u[1] + v[1]], [o[0] + v[0], o[1] + v[1]]]);
+        let share = |q: &Quad| {
+            let b = bounds(&q.p);
+            (b[2].min(me[2]) - b[0].max(me[0])).max(0.0) * (b[3].min(me[3]) - b[1].max(me[1])).max(0.0) / ((me[2] - me[0]) * (me[3] - me[1])).max(1.0)
+        };
+        let gold = |q: &Quad| q.col[0] == 1.0 && matches!((q.col[1], q.col[2]), (0.89, 0.52) | (0.85, 0.37));
+        let hidden = match self.quads.iter().rposition(|q| gold(q) && share(q) > 0.01) {
+            Some(at) => self.quads[at + 1..].iter().any(|q| q.tex > TEX_ATLAS && q.col[3] > 0.5 && share(q) > 0.6),
+            None => true, // an image that is there only to be pressed
+        };
+        if hidden && !crate::focus::lost(vm) {
+            self.selection_frame(&x, clip);
+        }
     }
 
     fn tint_for(&self, comp: &Value) -> Option<[f32; 4]> {
