@@ -523,6 +523,74 @@ fn perks_are_ordered_by_cost() {
     assert!(expected.len() > 100 && numbers(&vm, "curValidUpgradesList") == expected);
 }
 
+#[test]
+#[ignore = "requires assets and a late-game save from the verified installation"]
+fn training_levels_match_the_interpreter() {
+    let dll = std::env::var("NGU_TEST_DLL").unwrap();
+    let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
+    let save = std::env::var("NGU_TEST_SAVE").unwrap();
+    let mut vm = late_game(&dll, &assets, &save);
+    for (class, kind, title) in [("OffenseTraining", "attack", "Attack"), ("DefenseTraining", "defense", "Defense")] {
+        let skills: Vec<_> = vm.eng.user_comps.iter().filter_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == class).cloned()).collect();
+        assert_eq!(skills.len(), 6);
+        let method = vm.find_method(skills[0].ty, "levelUp", 1).unwrap();
+        assert_eq!(vm.prog.methods[method as usize].guard, 38);
+        let character = member(&vm, &skills[0], "character");
+        let training = member(&vm, &character, "training");
+        let (menu, total) = (field(&vm, &character, "menuID"), field(&vm, &training, &format!("_total{title}Levels")));
+        let (levels, progress) = (member(&vm, &training, &format!("_{kind}Training")), member(&vm, &training, &format!("_{kind}BarProgress")));
+        let bonuses = [(member(&vm, &member(&vm, &member(&vm, &character, "adventure"), "itopod"), "perkLevel"), 15), (member(&vm, &member(&vm, &character, "beastQuest"), "quirkLevel"), 17)];
+        let wishes = member(&vm, &member(&vm, &character, "wishes"), "wishes");
+        let wish = match &*wishes.x.borrow() {
+            Ext::List(wishes) => object(&wishes[23]),
+            _ => panic!("Expected the wishes"),
+        };
+        let wish_level = field(&vm, &wish, "level");
+        let mut cheaper = 0;
+        for shown in [0, 8] {
+            for owned in 0..8 {
+                for ((list, index), bit) in bonuses.iter().zip(0..) {
+                    let Ext::List(items) = &mut *list.x.borrow_mut() else { panic!("Expected a list") };
+                    items[*index] = Value::I64(owned >> bit & 1);
+                }
+                wish.f.borrow_mut()[wish_level] = Value::I32((owned >> 2 & 1) as i32);
+                for skill in &skills {
+                    let Value::I32(id) = skill.f.borrow()[field(&vm, skill, "id")] else { panic!("Expected a number") };
+                    let unlock = (id as i64 + 1) * 5000;
+                    for level in [0, unlock - 4, unlock - 3, unlock - 2, unlock - 1, unlock, i64::MAX - 9, i64::MAX - 5, i64::MAX - 2, i64::MAX] {
+                        let [native, interpreted] = [38, 0].map(|guard| {
+                            Rc::get_mut(&mut vm.prog).unwrap().methods[method as usize].guard = guard;
+                            for (list, value) in [(&levels, Value::I64(level)), (&progress, Value::F32(1.0))] {
+                                let Ext::Arr(items) = &mut *list.x.borrow_mut() else { panic!("Expected an array") };
+                                items[id as usize] = value;
+                            }
+                            character.f.borrow_mut()[menu] = Value::I32(shown);
+                            training.f.borrow_mut()[total] = Value::I64(level);
+                            let start = vm.steps;
+                            tick(&mut vm, method, skill);
+                            let steps = vm.steps - start;
+                            let lists = [&levels, &progress].map(|list| {
+                                let Ext::Arr(items) = &*list.x.borrow() else { panic!("Expected an array") };
+                                items.iter().map(|value| match value {
+                                    Value::I64(level) => *level as u64,
+                                    Value::F32(progress) => progress.to_bits() as u64,
+                                    _ => panic!("Expected a number"),
+                                }).collect::<Vec<_>>()
+                            });
+                            let Value::I64(total) = training.f.borrow()[total] else { panic!("Expected a total") };
+                            ((lists, total), steps)
+                        });
+                        assert_eq!(native.0, interpreted.0, "{class} {id}, level {level}, bonuses {owned}, page {shown}");
+                        cheaper += usize::from(native.1 < interpreted.1);
+                    }
+                }
+            }
+        }
+        println!("{class}: {cheaper} without the interpreter");
+        assert!(cheaper > 250);
+    }
+}
+
 /// Every NGU for 120 updates, its page open, then the energy, magic and resource 3 bars filling from nothing: levels,
 /// progress, bars and amounts, and the instructions it took.
 fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, track: i32) -> (Vec<String>, u64) {

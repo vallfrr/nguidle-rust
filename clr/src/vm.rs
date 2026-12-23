@@ -86,6 +86,7 @@ pub struct Vm {
     augment_cost_fields: Option<offline_augments::AugmentCostFields>,
     equip_spec_fields: Option<EquipSpecFields>,
     level_effect_fields: Option<LevelEffectFields>,
+    training_fields: Option<[TrainingFields; 2]>,
     item_text_fields: Option<ItemTextFields>,
 }
 
@@ -139,6 +140,7 @@ impl Vm {
             augment_cost_fields: None,
             equip_spec_fields: None,
             level_effect_fields: None,
+            training_fields: None,
             item_text_fields: None,
             prof: if std::env::var("CLR_PROF").is_ok() { Some(HashMap::new()) } else { None },
             prof_child: 0,
@@ -160,6 +162,8 @@ impl Vm {
         ]))();
         vm.equip_spec_fields = EquipSpecFields::resolve(&vm);
         vm.level_effect_fields = LevelEffectFields::resolve(&vm);
+        vm.training_fields = TrainingFields::resolve(&vm, "OffenseTraining", "attack", "Attack")
+            .zip(TrainingFields::resolve(&vm, "DefenseTraining", "defense", "Defense")).map(|(attack, defense)| [attack, defense]);
         vm.item_text_fields = ItemTextFields::resolve(&vm);
         vm.augment_cost_fields = offline_augments::AugmentCostFields::resolve(&vm);
         vm
@@ -564,6 +568,7 @@ impl Vm {
                 21 => self.native_spec_bonus(base),
                 31 => self.native_stat_bonus(base, mi.name == "attackBonus"),
                 32 => self.level_effect(base),
+                38 => self.training_level_up(base),
                 22 if self.eng.live_augment_costs => self.offline_augments(base),
                 26 => self.unseen_item_text(base),
                 27 => self.count_items(base),
@@ -1115,9 +1120,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=37) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=38) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 38] = [const { std::sync::atomic::AtomicU64::new(0) }; 38];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 39] = [const { std::sync::atomic::AtomicU64::new(0) }; 39];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {
