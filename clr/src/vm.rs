@@ -82,6 +82,7 @@ pub struct Vm {
     effective_boss_fields: Option<[(u32, usize); 3]>,
     augment_cost_fields: Option<offline_augments::AugmentCostFields>,
     equip_spec_fields: Option<EquipSpecFields>,
+    item_text_fields: Option<ItemTextFields>,
 }
 
 impl Vm {
@@ -131,6 +132,7 @@ impl Vm {
             effective_boss_fields: None,
             augment_cost_fields: None,
             equip_spec_fields: None,
+            item_text_fields: None,
             prof: if std::env::var("CLR_PROF").is_ok() { Some(HashMap::new()) } else { None },
             prof_child: 0,
         };
@@ -150,6 +152,7 @@ impl Vm {
             field_ref(&vm, "PlayerSettings", "rebirthDifficulty")?,
         ]))();
         vm.equip_spec_fields = EquipSpecFields::resolve(&vm);
+        vm.item_text_fields = ItemTextFields::resolve(&vm);
         vm.augment_cost_fields = offline_augments::AugmentCostFields::resolve(&vm);
         vm
     }
@@ -529,6 +532,8 @@ impl Vm {
                 20 => self.native_equip_spec_bonus(base),
                 21 => self.native_spec_bonus(base),
                 22 if self.eng.live_augment_costs => self.offline_augments(base),
+                26 => self.unseen_item_text(base),
+                27 => self.count_items(base),
                 // The automatic boost and merge refresh the whole inventory after each slot they look at. Once two
                 // refreshes in a row did the same work and no item moved, the next ones change nothing; the last one,
                 // which autoBoost and autoMerge call themselves, always runs.
@@ -1039,9 +1044,9 @@ pub fn trace_m() -> bool {
     *T.get_or_init(|| std::env::var("NGU_TRACE_M").is_ok())
 }
 
-/// How many times each interpreter shortcut (guard 1..=25) answered instead of the game's own instructions: a native
+/// How many times each interpreter shortcut (guard 1..=27) answered instead of the game's own instructions: a native
 /// result, or the start of a scope that caches repeated calculations. `NGU_GUARD_STATS=1` prints it at the end of `clr play`.
-pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 26] = [const { std::sync::atomic::AtomicU64::new(0) }; 26];
+pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 28] = [const { std::sync::atomic::AtomicU64::new(0) }; 28];
 
 /// NGU_GUARD_OFF=3,12: disables only these shortcuts (to measure what each one is worth and that it changes nothing).
 pub fn guard_off(id: u8) -> bool {

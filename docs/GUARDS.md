@@ -29,6 +29,8 @@ The interpreter identifies the following game methods in `clr/src/program.rs` an
 | 23 | InventoryController.updateInventory | Called by an automatic boost or merge: skip the refresh once two in a row did the same work and no item moved. The final refresh always runs. Covered by `automatic_boost_and_merge_leave_the_same_save`, on four saves, with items to move and without. |
 | 24 | InventoryController.autoBoost, autoMerge | Start of the scope for 23. Covered by the same test. |
 | 25 | InventoryController.swap*, infinityCubeAll | An item may have moved: 23 refreshes again. Covered by the same test. |
+| 26 | InventoryController.itemTooltipText | Asked by a slot of the Inventory page while another page is open: the text, read only by the pointer on that page and written again when it opens, is not built. Marking an item of level 100 as maxed is kept. Covered by `pages_open_without_the_unseen_item_texts`, on four saves. |
+| 27 | AllItemListController.updateEquipmentBonus | Count the items found and maxed natively. The totals are shown by the original code. Covered by the same test. |
 
 The named tests use prepared game data and a suitable save. They compare specific scenarios and do not prove that all possible inputs behave identically. Guard 1 was removed because the skipped updates changed the stored UI state. The remaining guards need broader evidence.
 
