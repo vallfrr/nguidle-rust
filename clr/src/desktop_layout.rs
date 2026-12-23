@@ -1070,6 +1070,25 @@ impl DesktopLayout {
             for (n, x) in infos {
                 self.slide(&n, x, [0.0, 4.0]);
             }
+            // the first line of an active digger is long: the upgrade button ends above it
+            let mut buttons = vec![];
+            self.named_all(&menu, mx, "Upgrade Button", &mut buttons);
+            for (n, x) in buttons {
+                let (t, b) = vertical_bounds(x);
+                self.resize_own(&n, x, vertical(x, t, b - t - 9.0));
+                if let Some((cost, cx)) = self.named(&n, x, "Cost Info") {
+                    self.slide(&cost, cx, [0.0, 6.0]);
+                }
+            }
+        }
+        // Fight Boss: the fight's text starts under the player's HP bar, clear of the frame's bolt
+        if let Some((menu, mx)) = self.named_in(page, "Boss Menu") {
+            if let (Some((_, bar)), Some((list, lx))) = (self.named(&menu, mx, "Player HP"), self.named(&menu, mx, "ScrollRect")) {
+                if let Some((text, tx)) = self.named(&list, lx, "Text") {
+                    let dx = left(bar) - left(tx);
+                    self.map_rects(&text, tx, &|r| horizontal(r, left(r) + dx, width(r) - dx));
+                }
+            }
         }
         // Info 'n Stuff: when its text page is not the first one, the shop button leaves the middle (it would cover the text)
         // and sits above Achievements, as wide as the other buttons
