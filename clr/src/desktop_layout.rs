@@ -570,10 +570,10 @@ impl DesktopLayout {
                 || n.starts_with("Middle Bolt") {
                 continue;
             }
-            if visible(*x) {
+            if self.shown(*x) {
                 page.push((r.clone(), *x));
             } else {
-                page.extend(children(r).into_iter().filter_map(|c| self.now(&c, x).filter(|cx| visible(*cx)).map(|cx| (c, cx))));
+                page.extend(children(r).into_iter().filter_map(|c| self.now(&c, x).filter(|cx| self.shown(*cx)).map(|cx| (c, cx))));
             }
         }
         self.tune(vm, &page, v);
@@ -625,7 +625,7 @@ impl DesktopLayout {
             let (t, b) = vertical_bounds(px);
             let button = with_go(&go_of(&panel), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
             // (a panel set in from the page's edge puts no line on the seam)
-            if left(px) > self.content_left() + 6.0 || !visible(px) || t < page_top + 40.0 || button || !framed(&go_of(&panel)) {
+            if left(px) > self.content_left() + 6.0 || !self.shown(px) || t < page_top + 40.0 || button || !framed(&go_of(&panel)) {
                 continue;
             }
             if column_bolts.iter().any(|y| (y - t).abs() < 34.0) {
@@ -791,7 +791,7 @@ impl DesktopLayout {
             if !with_go(&go, |g| g.active && !g.port_hidden).unwrap_or(false) {
                 continue;
             }
-            if width(cx) >= 600.0 && visible(cx) && framed(&go) && !self.frameless.contains(&id(&ch).unwrap_or(0)) {
+            if width(cx) >= 600.0 && self.shown(cx) && framed(&go) && !self.frameless.contains(&id(&ch).unwrap_or(0)) {
                 let (t, b) = vertical_bounds(cx);
                 out.extend([t, b]);
             }
@@ -835,11 +835,16 @@ impl DesktopLayout {
         });
     }
 
+    /// Whether a presented rectangle is on the page. At the 100 % text size the page is wider than the game's own 960 units.
+    fn shown(&self, x: Xf) -> bool {
+        visible_within(x, self.width())
+    }
+
     /// The visible cells of a grid.
     fn cells(&self, grid: &Value, gx: Xf) -> Vec<(Value, Xf)> {
         children(grid).into_iter().filter_map(|n| {
             let at = self.now(&n, &gx)?;
-            (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && visible(at)).then_some((n, at))
+            (with_go(&go_of(&n), |g| g.active && !g.port_hidden).unwrap_or(false) && self.shown(at)).then_some((n, at))
         }).collect()
     }
 
@@ -1009,7 +1014,7 @@ impl DesktopLayout {
                 let lift = bottom - vertical_bounds(ap).1 - 14.0;
                 let below: Vec<_> = children(&title).into_iter().filter_map(|n| self.now(&n, &px).map(|x| (n, x)))
                     .chain(children(&menu).into_iter().filter_map(|n| self.now(&n, &menu_rect).map(|x| (n, x))))
-                    .filter(|(_, x)| { let (t, b) = vertical_bounds(*x); visible(*x) && (t + b) / 2.0 > bottom - 10.0 }).collect();
+                    .filter(|(_, x)| { let (t, b) = vertical_bounds(*x); self.shown(*x) && (t + b) / 2.0 > bottom - 10.0 }).collect();
                 for (n, x) in below {
                     self.slide(&n, x, [0.0, lift]);
                 }
@@ -1029,10 +1034,10 @@ impl DesktopLayout {
         // equipment and bag cells shrink together if it is still too tall
         if let Some((menu, mx)) = self.named_in(page, "Inventory Menu") {
             // the open Loadouts panel covers the bag; its background goes with its frame line, so the bag is put away
-            if let Some((panel, px)) = self.named(&menu, mx, "Loadout Panel").filter(|(_, x)| visible(*x)) {
+            if let Some((panel, px)) = self.named(&menu, mx, "Loadout Panel").filter(|(_, x)| self.shown(*x)) {
                 // its left half (the outfit) starts under the equipment, not on the frame
                 for part in children(&panel) {
-                    if let Some(at) = self.now(&part, &px).filter(|at| center(*at) < left(px) + width(px) / 2.0 && visible(*at)) {
+                    if let Some(at) = self.now(&part, &px).filter(|at| center(*at) < left(px) + width(px) / 2.0 && self.shown(*at)) {
                         self.slide(&part, at, [10.0, 0.0]);
                     }
                 }
@@ -1044,7 +1049,7 @@ impl DesktopLayout {
                 let bx = self.now(&bag, &bx).unwrap_or(bx);
                 let slots: Vec<(Value, Xf)> = children(&bag).into_iter().filter_map(|n| {
                     let at = self.now(&n, &bx)?;
-                    (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && visible(at)).then_some((n, at))
+                    (with_go(&go_of(&n), |g| g.active).unwrap_or(false) && self.shown(at)).then_some((n, at))
                 }).collect();
                 self.grids.push(slots);
             }
@@ -1404,7 +1409,7 @@ impl DesktopLayout {
         let Some((menu, x)) = page.iter().find_map(|(root, rect)| {
             std::iter::once((root.clone(), *rect))
                 .chain(children(root).into_iter().filter_map(|child| self.now(&child, rect).map(|at| (child, at))))
-                .find(|(node, at)| visible(*at) && with_go(&go_of(node), |g| {
+                .find(|(node, at)| self.shown(*at) && with_go(&go_of(node), |g| {
                     g.active && !g.port_hidden && g.name == "Settings Menu"
                 }) == Some(true))
         }) else { return false };
@@ -2321,6 +2326,14 @@ fn vertical_bounds(x: Xf) -> (f32, f32) {
 mod tests {
     use super::*;
 
+    /// At the 100 % text size the bag's last column starts past the game's own 960 units: it is still on the page.
+    #[test]
+    fn a_wider_page_keeps_its_last_column() {
+        let cell = Xf { origin: [976.0, 330.0], scale: [1.0; 2], rot: 0.0, w: 50.0, h: 50.0, pivot: [0.0, 1.0] };
+        assert!(!visible(cell));
+        assert!(visible_within(cell, 960.0 * 600.0 / 544.0));
+    }
+
     #[test]
     fn scrollbar_thumb_reaches_both_ends_of_its_own_track() {
         let block = ScrollRegion {
@@ -2369,9 +2382,13 @@ fn vertical(mut x: Xf, top: f32, h: f32) -> Xf {
 }
 
 fn visible(x: Xf) -> bool {
+    visible_within(x, BASE)
+}
+
+fn visible_within(x: Xf, right: f32) -> bool {
     let h = x.h * x.scale[1].abs();
     let y = x.origin[1] - x.pivot[1] * h;
-    width(x) > 1.0 && h > 1.0 && left(x) < BASE && left(x) + width(x) > 0.0 && y < 600.0 && y + h > 0.0
+    width(x) > 1.0 && h > 1.0 && left(x) < right && left(x) + width(x) > 0.0 && y < 600.0 && y + h > 0.0
 }
 
 fn content_panel(x: Xf) -> bool {
