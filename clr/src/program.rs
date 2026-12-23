@@ -329,6 +329,11 @@ impl Program {
                             typedef_name(&self.res, ti).as_str(), "ItopodPerkController" | "AllGoldDiggerController" | "HacksController") => 35,
                         "totalEnergyNGUSpeed" | "totalMagicNGUSpeed" if matches!(
                             typedef_name(&self.res, ti).as_str(), "WishesController" | "BeastQuestPerkController") => 35,
+                        "energyNGUBonus" | "magicNGUBonus" if typedef_name(&self.res, ti) == "AllNGUController" => 35,
+                        "totalCapRes3" | "totalRes3Bar" if m.signature.parameters.is_empty() && typedef_name(&self.res, ti) == "Character" => 35,
+                        "updateBar" | "addEnergy" | "updateEnergyText" if typedef_name(&self.res, ti) == "Energy" => 37,
+                        "updateMagicBar" | "updateMagicText" if typedef_name(&self.res, ti) == "MagicDisplay" => 37,
+                        "updateRes3Bar" | "updateRes3Text" if typedef_name(&self.res, ti) == "Resource3Display" => 37,
                         "updateAdvancedTraining" if typedef_name(&self.res, ti) == "AdvancedTrainingController" => 36,
                         "updateMenu" if typedef_name(&self.res, ti) == "ArbitraryController" => 36,
                         "progressPerTick" if matches!(typedef_name(&self.res, ti).as_str(), "NGUController" | "NGUMagicController") => 34,

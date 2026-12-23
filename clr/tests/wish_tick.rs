@@ -523,7 +523,8 @@ fn perks_are_ordered_by_cost() {
     assert!(expected.len() > 100 && numbers(&vm, "curValidUpgradesList") == expected);
 }
 
-/// Every NGU for 120 updates, its page open: levels, progress and bars, and the instructions it took.
+/// Every NGU for 120 updates, its page open, then the energy, magic and resource 3 bars filling from nothing: levels,
+/// progress, bars and amounts, and the instructions it took.
 fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, track: i32) -> (Vec<String>, u64) {
     let controllers: Vec<_> = vm.eng.user_comps.iter().filter_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == class).cloned()).collect();
     let character = member(vm, &controllers[0], "character");
@@ -543,6 +544,13 @@ fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, 
         }
     }
     let update = vm.find_method(controllers[0].ty, "updateNGU", 1).unwrap();
+    let amounts = [("Energy", "updateBar", character.clone(), "curEnergy"), ("MagicDisplay", "updateMagicBar", member(vm, &character, "magic"), "curMagic"),
+        ("Resource3Display", "updateRes3Bar", member(vm, &character, "res3"), "curRes3")].map(|(class, name, owner, amount)| {
+        let bar = vm.eng.user_comps.iter().find_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == class).cloned()).unwrap();
+        let slot = field(vm, &owner, amount);
+        owner.f.borrow_mut()[slot] = Value::I64(0);
+        (vm.find_method(bar.ty, name, 1).unwrap(), bar, owner, slot)
+    });
     let (start, mut seen) = (vm.steps, vec![]);
     for _ in 0..120 {
         for controller in &controllers {
@@ -551,8 +559,14 @@ fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, 
             let bar = clr::unity::with_comp(&slider, |c| match &c.k { clr::unity::CK::Sel(s) => s.value.to_bits(), _ => panic!("Expected a bar") });
             seen.push(format!("{bar:?}"));
         }
+        for (update, bar, owner, slot) in &amounts {
+            tick(vm, *update, bar);
+            let Value::I64(amount) = owner.f.borrow()[*slot] else { panic!("Expected an amount") };
+            seen.push(amount.to_string());
+        }
     }
     let steps = vm.steps - start;
+    assert!(amounts.iter().any(|(_, _, owner, slot)| matches!(owner.f.borrow()[*slot], Value::I64(amount) if amount > 0)));
     seen.extend(skills.iter().map(|skill| format!("{:?}", ["level", "evilLevel", "sadisticLevel", "progress", "evilProgress", "sadisticProgress"].map(|name| {
         match &skill.f.borrow()[field(vm, skill, name)] {
             Value::I64(level) => *level as u64,
@@ -565,14 +579,14 @@ fn ngu_updates(vm: &mut Vm, class: &str, list: &str, resource: &str, menu: i32, 
 
 #[test]
 #[ignore = "requires assets and a late-game save from the verified installation"]
-fn ngu_speed_shortcut_matches_the_interpreter() {
+fn ngu_and_resource_bars_match_the_interpreter() {
     let dll = std::env::var("NGU_TEST_DLL").unwrap();
     let assets = std::env::var("NGU_TEST_ASSETS").unwrap();
     let save = std::env::var("NGU_TEST_SAVE").unwrap();
     let runs = [true, false].map(|guarded| {
         let mut vm = late_game(&dll, &assets, &save);
         if !guarded {
-            for method in Rc::get_mut(&mut vm.prog).unwrap().methods.iter_mut().filter(|m| matches!(m.guard, 34 | 35)) {
+            for method in Rc::get_mut(&mut vm.prog).unwrap().methods.iter_mut().filter(|m| matches!(m.guard, 34 | 35 | 37)) {
                 method.guard = 0;
             }
         }
