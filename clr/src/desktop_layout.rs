@@ -1468,7 +1468,16 @@ impl DesktopLayout {
         for (tr, x) in parts {
             self.rows_of(vm, tr, *x, &chosen, &mut solid, &mut lists);
         }
-        let runs = row_runs([0.0, 600.0], &solid, &lists);
+        let mut runs = row_runs([0.0, 600.0], &solid, &lists);
+        // early in the game the input strip has one or two rows only: the line under it keeps its place against the page's
+        // title, the empty rows above it go first
+        let strip_line = |e: f32| e > 60.0 && e < 100.0 && runs.iter().any(|r| r.0 == RowKind::Gap && r.1 < 60.0 && e - r.1 > 20.0 && e + FRAME_LINE < r.2);
+        let line = self.frame_edges.borrow().iter().copied().filter(|e| strip_line(*e)).reduce(f32::max);
+        if let Some(line) = line {
+            self.frame_edges.borrow_mut().retain(|e| (e - line).abs() > 12.0);
+            solid.push((line, line + FRAME_LINE));
+            runs = row_runs([0.0, 600.0], &solid, &lists);
+        }
         let floors = list_floors(&runs, &lists);
         let borders = border_gaps(&runs, &self.frame_edges.borrow());
         let mut need = (600.0 - target).max(0.0);
