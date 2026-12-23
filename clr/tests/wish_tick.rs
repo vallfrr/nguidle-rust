@@ -753,7 +753,17 @@ fn hacks_gain_the_same_levels_away() {
         let character = vm.eng.user_comps.iter().find_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == "Character").cloned()).unwrap();
         let away = vm.find_method(character.ty, "hacksOfflineProgress", 2).unwrap();
         let start = vm.steps;
-        let states: Vec<_> = [60, 3600, 28800].into_iter().map(|seconds| {
+        let hacks = vm.eng.user_comps.iter().find_map(|v| v.as_obj().filter(|o| vm.types[o.ty as usize].name == "HacksController").cloned()).unwrap();
+        let cap = vm.find_method(hacks.ty, "hardCapLevel", 2).unwrap();
+        let Ok(Value::I64(cap)) = vm.invoke(cap, [Value::Obj(hacks), Value::I32(13)]) else { panic!("Expected a level") };
+        // the last time, the thirteenth reaches its highest level, and the next one is slow enough to show it
+        let states: Vec<_> = [60, 3600, 28800, 3600].into_iter().zip(0..).map(|(seconds, round)| {
+            if round == 3 {
+                clr::script::run_steps(&mut vm, &[
+                    format!("set,Character.hacks.hacks[13].level,{}", cap - 1), "set,Character.hacks.hacks[13].res3,1000000000000000".into(),
+                    "set,Character.hacks.hacks[14].level,3000".into(), "set,Character.hacks.hacks[14].res3,100000".into(),
+                ]);
+            }
             vm.invoke(away, [Value::Obj(character.clone()), Value::I32(seconds)]).unwrap_or_else(|error| panic!("raised {}", vm.describe(&error)));
             clr::autoplay::save_text(&mut vm).unwrap()
         }).collect();
