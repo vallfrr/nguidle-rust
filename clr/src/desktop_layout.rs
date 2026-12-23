@@ -1919,8 +1919,8 @@ impl DesktopLayout {
                     }
                 }
             }
-            if b - a >= 560.0 {
-                // a picture or a frame as tall as the page is not content to keep rows for
+            if b - a >= 560.0 && (text.is_none() || !self.unclipped.get()) {
+                // a picture or a frame as tall as the page is not content to keep rows for (a long text to scroll is)
                 return self.rows_children(vm, tr, x, views, solid, lists);
             }
             if std::env::var_os("NGU_CONSOLE_DEBUG").is_some() && h > 60.0 {
