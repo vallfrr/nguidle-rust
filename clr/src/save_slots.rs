@@ -1183,6 +1183,7 @@ fn confirm_delete(state: &mut SaveSlots, dir: &Path) -> Result<String, String> {
     let auto = slot_path(dir, 0);
     let linked = autosave_slot(dir, &auto) == Some(index);
     fs::remove_file(&path).map_err(|error| format!("Could not delete Slot {index}: {error}"))?;
+    let _ = fs::remove_file(crate::host_platform::previous_of(&path));
     if linked {
         if let Ok(data) = fs::read(&auto) { record_autosave_slot(dir, 0, &data); }
     }

@@ -474,6 +474,8 @@ pub struct Console {
     came: Option<(Value, Value, char)>,
     /// what was on screen when the selection was last checked, and the frames since
     checked: (u32, u8),
+    /// game time of the player's last press, until it is saved
+    acted: Option<f64>,
     /// the menu column and the player column (root canvases)
     columns: Option<(Value, Value)>,
     /// junction bolts of the root canvas: on the menu column's right edge, and on the player column's sections
@@ -708,6 +710,25 @@ impl Console {
         }
     }
 
+    /// A console is put to sleep or its game closed right after a few presses: the game's autosave (every 30 s) comes three
+    /// seconds after the last one, at most every ten seconds.
+    fn save_after_presses(&mut self, vm: &mut Vm) {
+        const TIMER: &str = "OpenFileDialog.autosaveTime.totalseconds";
+        let now = vm.eng.time;
+        if vm.eng.mouse_down || !vm.eng.keys_down.is_empty() {
+            self.acted = Some(now);
+        }
+        if self.acted.is_none_or(|at| now - at < 3.0) || vm.at_desktop_start() {
+            return;
+        }
+        if crate::dev::get(vm, TIMER).parse::<f64>().is_ok_and(|since| since < 10.0) {
+            self.acted = Some(now - 2.0);
+            return;
+        }
+        self.acted = None;
+        crate::dev::set(vm, TIMER, "60");
+    }
+
     /// Shows the player column or, while L is held, the menu list in its place; hides the other one.
     pub fn apply(&mut self, vm: &mut Vm) {
         let menu = current_menu(vm);
@@ -721,6 +742,7 @@ impl Console {
         self.enter_menu(vm);
         self.home_selection(vm);
         self.keep_selection(vm);
+        self.save_after_presses(vm);
         if self.columns.is_none() {
             self.columns = named_go(vm, "Features Canvas").zip(named_go(vm, "Player Panel Canvas"));
         }
@@ -918,6 +940,9 @@ impl Console {
 
     /// Applies a controller input; returns the click to perform, if any.
     pub fn input(&mut self, vm: &mut Vm, pad: Pad) -> Option<Click> {
+        if matches!(pad, Pad::Activate | Pad::Secondary | Pad::Shortcut(_)) {
+            self.acted = Some(vm.eng.time);
+        }
         if crate::numpad::is_open(vm) {
             return crate::numpad::input(vm, pad);
         }

@@ -79,6 +79,37 @@ pub(crate) fn save_process_id() -> u32 {
     0
 }
 
+/// Where the file replaced on a single-writer storage stays until the next replacement: `NGUSaveSteam.txt.previous`.
+pub(crate) fn previous_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(PREVIOUS);
+    name.into()
+}
+const PREVIOUS: &str = ".previous";
+
+/// Puts a written file in the place of the old one. The Vita's rename first removes its target: there the old file is set
+/// aside, so that a power cut between the two never leaves the player without a save.
+pub(crate) fn replace_save(temp: &Path, path: &Path) -> std::io::Result<()> {
+    if host_tuning().single_writer_storage && path.is_file() {
+        fs::rename(path, previous_of(path))?;
+    }
+    fs::rename(temp, path)
+}
+
+/// Brings back the files whose replacement was interrupted (see `replace_save`). Called once, before anything is read.
+pub(crate) fn restore_interrupted(dir: &Path) {
+    for folder in [dir.to_path_buf(), dir.join("slots")] {
+        for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let previous = file.path();
+            let Some(path) = previous.to_str().and_then(|p| p.strip_suffix(PREVIOUS)).map(PathBuf::from) else { continue };
+            if !path.exists() {
+                crate::elog!("[save] {} was brought back after an interrupted write", path.display());
+                let _ = fs::copy(&previous, &path);
+            }
+        }
+    }
+}
+
 pub(crate) fn publish_new_save(temp: &Path, path: &Path) -> std::io::Result<()> {
     if host_tuning().single_writer_storage {
         // No hard links on this storage and the game has one writer.

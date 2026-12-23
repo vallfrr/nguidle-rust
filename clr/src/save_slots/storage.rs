@@ -81,7 +81,7 @@ pub(super) fn write_save_file(path: &Path, bytes: &[u8], replace: bool) -> std::
     drop(file);
     let result = written.and_then(|_| {
         if replace {
-            fs::rename(&temp, path)
+            crate::host_platform::replace_save(&temp, path)
         } else {
             crate::host_platform::publish_new_save(&temp, path)
         }
@@ -228,6 +228,10 @@ mod tests {
         assert!(atomic_write(&save.join("inside-a-file.txt"), b"third").is_err());
         assert_eq!(fs::read(&save).unwrap(), b"second");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        // the power went out after the old save was set aside and before the new one took its place
+        fs::rename(&save, crate::host_platform::previous_of(&save)).unwrap();
+        crate::host_platform::restore_interrupted(&dir);
+        assert_eq!(fs::read(&save).unwrap(), b"second");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
