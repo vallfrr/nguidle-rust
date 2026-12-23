@@ -476,7 +476,7 @@ pub struct Console {
     /// a panel of `PANELS` is open: the button that opened it
     panel: Option<Value>,
     /// a button of the page led to another page: its selection is still to be chosen
-    led: bool,
+    led: u8,
     /// the last move: (control left, control reached, the direction that goes back)
     came: Option<(Value, Value, char)>,
     /// what was on screen when the selection was last checked, and the frames since
@@ -725,13 +725,18 @@ impl Console {
         let shown = crate::unity::INPUT_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
         self.checked.1 = self.checked.1.saturating_add(1);
         let welcome = crate::input::offline_screen_visible(vm) && vm.eng.focus.is_null();
-        if self.checked.1 < 4 || shown == self.checked.0 && !welcome || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
+        // the page a button has just opened is not laid out yet: the one it replaces still answers in its place
+        if self.led > 1 {
+            self.led -= 1;
+            return;
+        }
+        if self.led == 0 && (self.checked.1 < 4 || shown == self.checked.0 && !welcome) || self.hold || self.carrying.is_some() || self.entering.is_some() || vm.dropdown_open()
             || vm.at_desktop_start() && !crate::save_slots::choosing_save(vm) {
             return;
         }
         self.checked = (shown, 0);
         self.follow_panel(vm);
-        let led = std::mem::take(&mut self.led);
+        let led = std::mem::take(&mut self.led) > 0;
         if vm.eng.focus.is_null() && !welcome || !crate::focus::lost(vm) {
             return;
         }
@@ -801,7 +806,7 @@ impl Console {
         if menu != self.opened {
             self.opened = menu;
             self.panel = None;
-            self.led = self.entering.is_none();
+            self.led = if self.entering.is_none() { 4 } else { 0 };
             new_page(vm);
             lists_to_top(vm, menu);
             self.repage.restyle();
@@ -1016,12 +1021,12 @@ impl Console {
         self.hold || self.carrying.is_some()
     }
 
-    /// Applies a controller input; returns the click to perform, if any.
     /// Forgets the last move, whose opposite would go back (tests).
     pub(crate) fn forget_move(&mut self) {
         self.came = None;
     }
 
+    /// Applies a controller input; returns the click to perform, if any.
     pub fn input(&mut self, vm: &mut Vm, pad: Pad) -> Option<Click> {
         if matches!(pad, Pad::Activate | Pad::Secondary | Pad::Shortcut(_)) {
             self.acted = Some(vm.eng.time);
