@@ -524,6 +524,17 @@ impl Vm {
         }).unwrap_or(false)
     }
 
+    /// Tells what is pressed that it is being dragged, once; false when nothing there can be.
+    pub(crate) fn start_drag(&mut self) -> bool {
+        let held = self.eng.ptr.drag.clone();
+        if !self.eng.ptr.dragging && !held.is_null() {
+            self.eng.ptr.dragging = true;
+            let ped = self.mk_ped(self.eng.mouse);
+            self.dispatch(&held, Ev::BeginDrag, &ped);
+        }
+        self.eng.ptr.dragging
+    }
+
     fn pointer_update_inner(&mut self) {
         if self.dropdown_pointer() {
             return;
@@ -590,11 +601,8 @@ impl Vm {
         if down && !edge_d {
             let ps = &self.eng.ptr;
             let moved = ((pos.0 - ps.down_pos.0).powi(2) + (pos.1 - ps.down_pos.1).powi(2)).sqrt() > 5.0;
-            if moved && !self.eng.ptr.dragging && !self.eng.ptr.drag.is_null() && !self.is_slider(&self.eng.ptr.drag.clone()) {
-                self.eng.ptr.dragging = true;
-                let ped = self.mk_ped(pos);
-                let d = self.eng.ptr.drag.clone();
-                self.dispatch(&d, Ev::BeginDrag, &ped);
+            if moved && !self.is_slider(&self.eng.ptr.drag.clone()) {
+                self.start_drag();
             }
             if self.eng.ptr.dragging {
                 let ped = self.mk_ped(pos);

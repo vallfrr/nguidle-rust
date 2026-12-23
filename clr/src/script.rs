@@ -116,6 +116,8 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
                 seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 let button = BUTTONS[(seed >> 16) as usize % BUTTONS.len()];
                 let was = crate::focus::focused_label(vm);
+                // cross then goes on with the game's explanation, nothing gets selected
+                let explained = button == "a" && vm.eng.focus.is_null() && crate::console_mode::tutorial_active(vm);
                 run_steps(vm, &[format!("pad,{button}")]);
                 if button == "holdstart" {
                     run_steps(vm, &["pad,d".into(), "pad,holdend".into()]);
@@ -129,7 +131,7 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
                 if last.len() > 6 {
                     last.pop_front();
                 }
-                let trouble = if vm.eng.focus.is_null() { matches!(button, "u" | "d" | "l" | "r" | "a" | "next" | "prev" | "start" | "select") } else { crate::focus::lost(vm) };
+                let trouble = if vm.eng.focus.is_null() { !explained && matches!(button, "u" | "d" | "l" | "r" | "a" | "next" | "prev" | "start" | "select") } else { crate::focus::lost(vm) };
                 if crate::console_mode::enabled(vm) && trouble && !vm.at_desktop_start() {
                     bad += 1;
                     println!("[wander] #{count} {} at {} {:?} after {last:?}", if vm.eng.focus.is_null() { "no selection" } else { "hidden selection" },
