@@ -100,6 +100,45 @@ pub fn run_steps(vm: &mut Vm, steps: &[String]) {
             }
             continue;
         }
+        if p[0] == "wander" {
+            // wander,<presses>[,seed]: random controller buttons (console mode); lists the presses that leave no selection, or one
+            // that is not on the screen
+            let presses: u32 = p.get(1).and_then(|v| v.parse().ok()).unwrap_or(1000);
+            let mut seed: u32 = p.get(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+            const BUTTONS: &[&str] = &["u", "d", "l", "r", "u", "d", "l", "r", "u", "d", "l", "r", "u", "d", "l", "r", "a", "a", "a", "a", "b", "s", "info", "next", "prev",
+                "start", "select", "short,l", "short,r", "scroll,120", "scroll,-120", "holdstart"];
+            let mut renderer = crate::render::Renderer::new(0, 0);
+            let (mut last, mut bad) = (std::collections::VecDeque::new(), 0);
+            for count in 1..=presses {
+                if !crate::console_mode::enabled(vm) {
+                    run_steps(vm, &["consolemode,on".into()]);
+                }
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let button = BUTTONS[(seed >> 16) as usize % BUTTONS.len()];
+                let was = crate::focus::focused_label(vm);
+                run_steps(vm, &[format!("pad,{button}")]);
+                if button == "holdstart" {
+                    run_steps(vm, &["pad,d".into(), "pad,holdend".into()]);
+                }
+                for _ in 0..7 {
+                    renderer.prepare_layout(vm);
+                    crate::console_mode::sync(vm);
+                    vm.frame(1.0 / 30.0);
+                }
+                last.push_back(format!("{button}({})", was.unwrap_or_default().chars().take(14).collect::<String>()));
+                if last.len() > 6 {
+                    last.pop_front();
+                }
+                let trouble = if vm.eng.focus.is_null() { matches!(button, "u" | "d" | "l" | "r" | "a" | "next" | "prev" | "start" | "select") } else { crate::focus::lost(vm) };
+                if crate::console_mode::enabled(vm) && trouble && !vm.at_desktop_start() {
+                    bad += 1;
+                    println!("[wander] #{count} {} at {} {:?} after {last:?}", if vm.eng.focus.is_null() { "no selection" } else { "hidden selection" },
+                        crate::dev::get(vm, "MenuSwapper.menuID"), crate::focus::focused_label(vm));
+                }
+            }
+            println!("[wander] {bad} of {presses} presses, {} exceptions", vm.eng.exceptions);
+            continue;
+        }
         if p[0] == "marked" {
             // marked[,from,to]: for every menu, the controls whose selection does not show (console mode, 960 x 544)
             let bound = |i: usize, default: i32| p.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);

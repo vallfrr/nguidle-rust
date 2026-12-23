@@ -480,6 +480,8 @@ pub struct Console {
     /// the button each page was left by, to come back to it; whether the page is being left by its Back button
     openers: std::collections::HashMap<i32, Value>,
     backing: bool,
+    /// the selection circle let go of
+    let_go: Value,
     /// (a page opened by a button, Start or Select, the page it was opened from): where circle goes
     previous: Option<(i32, i32)>,
     /// the last move: (control left, control reached, the direction that goes back)
@@ -923,7 +925,10 @@ impl Console {
             if let Some(go) = self.memory.get(&now).cloned().filter(|go| active_in_hierarchy(go)) {
                 crate::focus::select_control(vm, &go);
                 self.follow(vm);
-                return;
+                // not on a button of a question answered since
+                if !crate::focus::lost(vm) {
+                    return;
+                }
             }
         }
         if let Some(f) = main_control(vm) {
@@ -1128,7 +1133,9 @@ impl Console {
         match pad {
             // nothing selected (circle let go of it): start again from the page's main control
             Pad::Dir(_) | Pad::Activate if vm.eng.focus.is_null() && !vm.at_desktop_start() && self.carrying.is_none() => {
-                if let Some(f) = main_control(vm) {
+                // where circle let go of it, if it is still there
+                let before = std::mem::take(&mut self.let_go);
+                if let Some(f) = crate::focus::collect(vm).into_iter().find(|f| same(&f.go, &before)).or_else(|| main_control(vm)) {
                     crate::focus::select_control(vm, &f.go);
                     self.follow(vm);
                 }
@@ -1227,6 +1234,9 @@ impl Console {
                     crate::focus::select_control(vm, &back.go);
                     return click(vm, 0);
                 } else {
+                    if !vm.eng.focus.is_null() {
+                        self.let_go = vm.eng.focus.clone();
+                    }
                     crate::focus::clear(vm);
                 }
                 None

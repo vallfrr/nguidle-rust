@@ -503,7 +503,10 @@ pub fn pad_action(vm: &mut Vm, action: char, select_before_click: bool) -> (Opti
 /// Moves the focus; without a valid focus, takes the first element in reading order.
 pub fn navigate(vm: &mut Vm, dir: char) -> Option<Focusable> {
     let Some(mut f) = choose_control(vm, dir) else {
-        clear(vm);
+        // nothing lies that way: in console mode the selection stays
+        if !crate::console_mode::enabled(vm) {
+            clear(vm);
+        }
         return None;
     };
     f.label = text_under(&transform_of(&f.go), 3);
