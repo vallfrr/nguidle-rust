@@ -1015,7 +1015,7 @@ impl DesktopLayout {
                             let (vt, vb) = vertical_bounds(vx);
                             self.resize_own(&view, vx, vertical(vx, vt, vb - vt - dy));
                         }
-                        self.resize_own(&log, lx, vertical(lx, lt + dy, lb - lt));
+                        self.resize_own(&log, lx, vertical(lx, lt + dy, lb - lt - dy));
                     }
                     if let Some((bar, bx)) = self.named(&log, lx, "Explore Scrollbar") {
                         self.banish(&bar, bx);
@@ -1895,7 +1895,8 @@ impl DesktopLayout {
             let (top, bottom) = vertical_bounds(at);
             let h = bottom - top;
             // a game scroll view whose contents already fit (a story text of a few lines) is not shortened into a scroll
-            let native = views.get(&id(&node).unwrap_or(0)).is_some_and(|comp| native_scroll(vm, comp).0 > 1.0);
+            // (the inventory's bonuses scroll beside the bag, see `BONUS_LISTS`)
+            let native = !bonus_list(&node) && views.get(&id(&node).unwrap_or(0)).is_some_and(|comp| native_scroll(vm, comp).0 > 1.0);
             let priority = if named && target < 599.5 { 3 }
                 else if native { 2 }
                 else if target < 599.5 && top >= 125.0 && (180.0..400.0).contains(&h) && width(at) >= 140.0
