@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - On the console, a long boss name in Misc. Stats stays on one line, so each value stays next to its label.
+- On the console, a long list of Equipment Bonuses scrolls with the right stick (its last lines could not be read).
 
 ## [0.12.35] - 2026-12-24
 

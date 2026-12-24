@@ -1318,7 +1318,7 @@ impl Console {
                 let h = vm.eng.screen.1 as f32;
                 let under = crate::focus::pointer(vm).and_then(|(x, y)| region_at(vm, x, h - y));
                 let area = |r: &&ScrollRegion| (r.view[2] - r.view[0]) * (r.view[3] - r.view[1]);
-                let r = under.or_else(|| vm.eng.desktop_layout.regions.iter().filter(|r| r.extra > 0.5).max_by(|a, b| area(a).total_cmp(&area(b))).cloned());
+                let r = under.or_else(|| vm.eng.desktop_layout.regions.iter().filter(|r| r.extra + r.native_range > 0.5).max_by(|a, b| area(a).total_cmp(&area(b))).cloned());
                 if let Some(r) = r {
                     scroll_region(vm, &r, dy);
                 }

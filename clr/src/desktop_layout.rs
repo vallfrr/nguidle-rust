@@ -189,6 +189,9 @@ pub(crate) fn scroll_bar(go: &Value) -> bool {
     })).unwrap_or(false)
 }
 
+/// The inventory's scroll view of the bonuses the equipment gives.
+const EQUIPMENT_BONUSES: &str = "Scrollrect";
+
 fn frame_corner(go: &Value) -> bool {
     with_go(go, |g| g.name.starts_with("Middle Bolt")).unwrap_or(false)
 }
@@ -1777,6 +1780,21 @@ impl DesktopLayout {
                 self.region(k, k, clip, extra, comp, range, off, bar, real.min(b - a) + range + added - header - inset);
             }
         }
+        // Inventory: the bag is the page's block, and a long list of equipment bonuses scrolls beside it like in the game
+        let bonuses = self.named_in(parts, "Current Equipment").and_then(|(n, x)| self.named(&n, x, EQUIPMENT_BONUSES));
+        if let Some((view, x)) = bonuses.filter(|_| allow_scroll) {
+            let k = id(&view).unwrap_or(0);
+            if let (Some(comp), Some((_, full))) = (views.get(&k), self.content_rows(vm, &view, x, views)) {
+                let (range, off) = native_scroll(vm, comp);
+                let (top, bottom) = vertical_bounds(x);
+                // it stops on a whole line
+                let line = self.named(&view, x, "Equipment Stats").map_or(1.0, |(text, _)| line_height(&text)).max(1.0);
+                let hidden = ((full - (bottom - top)).max(0.0) / line).ceil() * line;
+                let right = self.width() - 3.0;
+                let view = [left(x), top, left(x) + width(x), bottom];
+                self.region(k, k, view, 0.0, comp.clone(), range.min(hidden), off, [right - 8.0, top, right, bottom - 10.0], full);
+            }
+        }
     }
 
     /// A log (the adventure's) shows its last lines, whole ones only; the stick goes back up through the older ones.
@@ -1913,6 +1931,11 @@ impl DesktopLayout {
                 eprintln!("[fit] list {} {:.0}-{:.0} real {real:.0}", with_go(&go, |g| g.name.clone()).unwrap_or_default(), top, top + h);
             }
             lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full, head });
+            return;
+        }
+        // the equipment bonuses scroll in their own box: what it hides does not press the bag
+        if with_go(&go, |g| g.name == EQUIPMENT_BONUSES).unwrap_or(false) {
+            solid.push((top, top + h));
             return;
         }
         let mut content = false;
@@ -2328,7 +2351,7 @@ pub(crate) fn id(tr: &Value) -> Option<usize> {
     }
 }
 
-fn children(tr: &Value) -> Vec<Value> {
+pub(crate) fn children(tr: &Value) -> Vec<Value> {
     with_tr(tr, |t| t.children.clone()).unwrap_or_default()
 }
 
