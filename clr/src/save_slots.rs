@@ -766,11 +766,11 @@ fn prepare_home(vm: &mut Vm) -> Result<Home, String> {
     }).flatten();
     if let Some((caption, original, line_height)) = credit_lines {
         label(&caption, format!("{original}\n<b>Ported by vallfrr</b>"));
-        // Expand upward so the last credit keeps the original bottom margin.
+        // Expand upward, and a little more: the tail of the last credit's "y" stays off the frame line.
         let height = line_height + 3.0;
         with_tr(&tr(&credits), |transform| {
             transform.size[1] += height;
-            transform.apos[1] += height * transform.pivot[1];
+            transform.apos[1] += height * transform.pivot[1] + 6.0;
         });
     }
     for name in ["Cloud Save Border", "RightPic", "Text", "Discord Button (1)", "Kartridge Button", "Kong Button"] {
