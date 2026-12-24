@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.41] - 2026-12-24
+
 - On the console, time away now pays the augments what the running game pays, as in the browser (ADR 0017): no free level, and an augment no longer stands still when the gold is short.
 
 ## [0.12.40] - 2026-12-24
