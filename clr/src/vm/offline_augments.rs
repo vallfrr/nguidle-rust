@@ -1,4 +1,4 @@
-//! Augment catch-up that pays what the running game pays. Browser host only (`eng.live_augment_costs`, ADR 0017).
+//! Augment catch-up that pays what the running game pays. Browser and console hosts (`eng.live_augment_costs`, ADR 0017).
 //!
 //! In the running game (`AugmentController.advanceAug`/`advanceUpgrade`) a level is paid when its bar starts, at
 //! `getAugCost`/`getUpgradeCost` (base × level, or base × level², times `augDiscount`). Without the gold the bar waits,

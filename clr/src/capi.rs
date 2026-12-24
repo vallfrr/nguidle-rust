@@ -155,6 +155,8 @@ pub extern "C" fn ngu_init(data_dir: *const c_char, dev_w: i32, dev_h: i32) -> i
     vm.eng.screen = (960, 600);
     vm.eng.desktop_panels = true;
     vm.eng.cache_focus_controls = true;
+    // time away pays the augments what the running game pays, as in the browser (maintainer decision, ADR 0017)
+    vm.eng.live_augment_costs = true;
     let benchmark_dir = std::env::var("NGU_SAVE_DIR");
     let benchmark = benchmark_dir.is_ok();
     vm.eng.save_dir = benchmark_dir.unwrap_or_else(|_| format!("{dir}/save"));

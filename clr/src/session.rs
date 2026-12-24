@@ -316,7 +316,7 @@ impl Session {
         self.vm.hosted_autosave_label(message)
     }
 
-    /// Make the game's augment catch-up charge what the running game charges (ADR 0017). The browser host turns it on.
+    /// Make the game's augment catch-up charge what the running game charges (ADR 0017). The browser host turns it on, and `ngu_init` for the console.
     pub fn set_live_augment_costs(&mut self, on: bool) {
         self.vm.eng.live_augment_costs = on;
     }
