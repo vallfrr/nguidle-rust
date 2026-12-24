@@ -513,6 +513,11 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     let end = panned(vm);
     let next = tab(vm, "Wandoos");
     r.check("a long text scrolls and a new tab opens at its top", top < 0.5 && end > 100.0 && next < 0.5, format!("{top} -> {end}, then {next}"));
+    // the second drawing of a page that does not move comes from the cache: its scroll bar must still be there
+    tab(vm, "Adventure Stats");
+    let mut rend = crate::render::Renderer::new(960, 544);
+    let drawn = [0; 2].map(|_| { rend.emit(vm, 1.0, 0.0, 0.0); rend.quads.len() });
+    r.check("a still page keeps its scroll bar", !vm.eng.desktop_layout.regions.is_empty() && drawn[0] == drawn[1], format!("{drawn:?}"));
     // every control of every menu can be reached with the d-pad from the first one
     let (mut total, mut lost, mut held) = (0, vec![], vec![]);
     for menu in 0..58 {
