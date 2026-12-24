@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.12.40] - 2026-12-24
+
+- On the console, after an absence, the list of offline gains scrolls down to its last line with the right stick. The Adventure log keeps its frame and its light background at the 110 and 120 % scales, and Boss Fight, Bestiary and Gold Diggers their lines. The credits of the title screen stay off the frame.
+
 ## [0.12.39] - 2026-12-24
 
 - On the console, at the 100 % scale, the log of Adventure fills its frame down to the bottom of the page, a long list of MacGuffin bonuses scrolls, the equipment bonuses end on a whole line, and the Item Daycare no longer shows the scroll bar of the list behind it, and the thin lines around bars and boxes are always drawn whole.
