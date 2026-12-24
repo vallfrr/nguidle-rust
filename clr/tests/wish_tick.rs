@@ -688,6 +688,8 @@ fn everything_at_work_leaves_the_same_save() {
             "hacks.hacksOn,true", "hacks.hacks[*].target,0", "wishes.wishesOn,true",
             "augments.augs[*].augEnergy,1000000000000", "augments.augs[*].upgradeEnergy,1000000000000", "realGold,1E+300",
             "bloodMagic.ritual[*].magic,1000000000000",
+            // the Augments page open, its bars without flicker: they ask for the same speeds
+            "menuID,5", "settings.antiFlickerBars,1",
         ].map(String::from).into();
         for wish in 0..4 {
             for (field, value) in [("energy", "1000000000000"), ("magic", "1000000000000"), ("res3", "1000000000"), ("level", "0")] {
@@ -719,14 +721,20 @@ fn everything_at_work_leaves_the_same_save() {
             for _ in 0..150 {
                 for (method, controller) in &updates { tick(&mut vm, *method, controller); }
             }
-            clr::autoplay::save_text(&mut vm).unwrap()
+            let bars: Vec<_> = updates.iter().filter(|(_, c)| vm.types[c.ty as usize].name == "AugmentController").flat_map(|(_, controller)| {
+                ["augSlider", "upgradeSlider"].map(|name| {
+                    let slider = controller.f.borrow()[field(&vm, controller, name)].clone();
+                    clr::unity::with_comp(&slider, |c| match &c.k { clr::unity::CK::Sel(s) => s.value.to_bits(), _ => panic!("Expected a bar") })
+                })
+            }).collect();
+            (clr::autoplay::save_text(&mut vm).unwrap(), bars)
         }).collect();
         (states, vm.steps - start)
     };
     let (states, steps) = run(true);
     let (reference, reference_steps) = run(false);
     println!("{steps} instead of {reference_steps}");
-    assert!(states == reference, "the saves differ");
+    assert!(states == reference, "the saves or the bars of the augments differ");
     assert!(states[0] != states[3], "nothing advanced");
     assert!(steps < reference_steps);
 }

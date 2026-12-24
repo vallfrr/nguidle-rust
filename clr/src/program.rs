@@ -337,7 +337,7 @@ impl Program {
                         "levelUp" if matches!(typedef_name(&self.res, ti).as_str(), "OffenseTraining" | "DefenseTraining") => 38,
                         "updateAllHacks" | "progressPerTick" if typedef_name(&self.res, ti) == "HacksController" => 39,
                         "hacksOfflineProgress" if typedef_name(&self.res, ti) == "Character" => 39,
-                        "updateAug" | "advanceAug" | "advanceUpgrade" if typedef_name(&self.res, ti) == "AugmentController" => 40,
+                        "updateAug" | "updateSliders" | "advanceAug" | "advanceUpgrade" if typedef_name(&self.res, ti) == "AugmentController" => 40,
                         "getAugProgressPerTick" | "getUpgradeProgressPerTick" if m.signature.parameters.is_empty()
                             && typedef_name(&self.res, ti) == "AugmentController" => 40,
                         "updateBloodMagic" | "progressPerTick" if typedef_name(&self.res, ti) == "BloodMagicController" => 40,
