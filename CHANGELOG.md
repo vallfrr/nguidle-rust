@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The Augments page costs a very late game about 13 % less: its bars reuse the speeds already worked out in the same update.
+
 ## [0.12.41] - 2026-12-24
 
 - On the console, time away now pays the augments what the running game pays, as in the browser (ADR 0017): no free level, and an augment no longer stands still when the gold is short.
