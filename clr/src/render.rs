@@ -841,10 +841,11 @@ impl Renderer {
             if g.dirty || !cacheable {
                 return None;
             }
-            g.cache.as_ref().filter(|c| c.gen == gen && c.key == key && c.clip == ck).map(|c| c.quads.clone())
+            g.cache.as_ref().filter(|c| c.gen == gen && c.key == key && c.clip == ck).map(|c| (c.quads.clone(), c.bars.clone()))
         })
         .flatten();
-        if let Some(q) = hit {
+        if let Some((q, bars)) = hit {
+            self.bars.extend(bars.iter().cloned());
             self.hits += 1;
             self.quads.extend(q.iter().cloned());
             self.draws += q.len();
@@ -858,7 +859,7 @@ impl Renderer {
             return;
         }
         let graphic_clip = self.graphic_clip(vm, tr, clip);
-        let (start, left_out) = (self.quads.len(), self.left_out);
+        let (start, bars_start, left_out) = (self.quads.len(), self.bars.len(), self.left_out);
         let mut child_clip = clip;
         // Selectable with ColorTint transition: state colour (Unity: normal / hover / press / select / disabled)
         // multiplied with its target graphic's. ponytail: instant change (Unity fades over 0.1 s), colorMultiplier ignored (1).
@@ -997,7 +998,7 @@ impl Renderer {
                 }
             }
         }
-        if self.console_bar_theme.is_some() && !self.drawing_overlay {
+        if self.console_bar_theme.is_some() && !self.drawing_overlay && vm.eng.desktop_layout.scrollbar_for(tr).is_some() {
             self.bars.push(tr.clone());
         }
         // the selection's highlight is drawn on its own image; a control whose graphic is a child (inventory and equipment
@@ -1016,7 +1017,7 @@ impl Renderer {
         with_go(&go, |g| {
             g.dirty = !whole;
             if cacheable && whole {
-                g.cache = Some(Box::new(NodeCache { gen, key, clip: ck, quads: Rc::new(self.quads[start..].to_vec()) }));
+                g.cache = Some(Box::new(NodeCache { gen, key, clip: ck, quads: Rc::new(self.quads[start..].to_vec()), bars: self.bars[bars_start..].into() }));
             } else {
                 g.cache = None;
             }
@@ -1565,6 +1566,8 @@ pub struct NodeCache {
     pub key: [f32; 14],
     pub clip: [i32; 4],
     pub quads: Rc<Vec<Quad>>,
+    /// the nodes of the subtree that own a console scroll bar (drawn after the whole page)
+    pub bars: Rc<[Value]>,
 }
 
 pub struct LGlyph {
