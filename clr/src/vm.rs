@@ -1155,7 +1155,11 @@ pub static GUARD_HITS: [std::sync::atomic::AtomicU64; 41] = [const { std::sync::
 pub fn guard_off(id: u8) -> bool {
     static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let mask = *T.get_or_init(|| {
-        std::env::var("NGU_GUARD_OFF").unwrap_or_default().split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 64).fold(0, |m, n| m | 1 << n)
+        std::env::var("NGU_GUARD_OFF").unwrap_or_default().split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 64).fold(0, |m, n| {
+            // 33, 36, 37, 39 and 40 say when the values shared by 34 and 35 must be forgotten: without one of them, nothing
+            // is shared either (34 stands for the sharing, see `shares_values`)
+            m | 1 << n | u64::from(matches!(n, 33 | 36 | 37 | 39 | 40)) << 34
+        })
     });
     mask & (1 << id) != 0
 }
