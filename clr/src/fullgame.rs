@@ -500,26 +500,32 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     }
     r.check("lists open at their top and stop at their end",
         ends.iter().all(|(top, end)| top.is_some_and(|t| t.0 < 0.5) && end.is_some_and(|e| e.0 <= e.1 + 0.5)), format!("{ends:?}"));
-    // the inventory's list of equipment bonuses scrolls beside the bag, down to its last line
-    steps(vm, &["menu,4"]);
-    frames(vm, 4);
-    for view in vm.eng.scrollrects.clone() {
-        let content = with_comp(&view, |c| match &c.k {
-            CK::ScrollRect { content, .. } if with_go(&c.go, |g| g.name == "Scrollrect") == Some(true) => Some(content.clone()),
-            _ => None,
-        }).flatten();
-        for text in content.iter().flat_map(crate::desktop_layout::children).filter_map(|node| with_go(&go_of(&node), |g| g.comps.clone())).flatten() {
-            with_comp(&text, |c| if let CK::Text(t) = &mut c.k { t.text = "Drop Chance: 1%\n".repeat(22).into(); });
+    // the inventory's lists of bonuses scroll beside the bag, down to their last line; the daycare that covers them has none
+    for (open, long, what) in [
+        ("menu,4", true, "a long list of equipment bonuses scrolls to its end"),
+        ("call,InventoryController.showMacguffinPanel", true, "a long list of MacGuffin bonuses scrolls to its end"),
+        ("call,AllDaycareController.showPanel", false, "the daycare shows no scroll bar of the bonuses it covers"),
+    ] {
+        steps(vm, &[open]);
+        frames(vm, 4);
+        for view in vm.eng.scrollrects.clone() {
+            let content = with_comp(&view, |c| match &c.k {
+                CK::ScrollRect { content, .. } if with_go(&c.go, |g| g.name == "Scrollrect" || g.name == "Scroll Rect") == Some(true) => Some(content.clone()),
+                _ => None,
+            }).flatten();
+            for text in content.iter().flat_map(|c| std::iter::once(c.clone()).chain(crate::desktop_layout::children(c))).filter_map(|node| with_go(&go_of(&node), |g| g.comps.clone())).flatten() {
+                with_comp(&text, |c| if let CK::Text(t) = &mut c.k { t.text = "Drop Chance: 1%\n".repeat(22).into(); });
+            }
         }
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        let top = list(vm);
+        pad(vm, Pad::Scroll(0.0, 5000.0));
+        let end = list(vm);
+        r.check(what, if long { top.is_some_and(|t| t.0 < 0.5 && t.1 > 50.0) && end.is_some_and(|e| e.0 > 50.0 && (e.0 - e.1).abs() < 0.5) } else { top.is_none() }, format!("{top:?} -> {end:?}"));
     }
-    crate::console_mode::sync(vm);
-    crate::console_mode::fit_screen(vm, 960.0, 544.0);
-    crate::desktop_layout::rebuild(vm);
-    let top = list(vm);
-    pad(vm, Pad::Scroll(0.0, 5000.0));
-    let end = list(vm);
-    r.check("a long list of equipment bonuses scrolls to its end",
-        top.is_some_and(|t| t.0 < 0.5 && t.1 > 50.0) && end.is_some_and(|e| e.0 > 50.0 && (e.0 - e.1).abs() < 0.5), format!("{top:?} -> {end:?}"));
+    steps(vm, &["call,AllDaycareController.hidePanel"]);
     // a text longer than the page scrolls, and the next tab starts at its top again
     let tab = |vm: &mut Vm, name: &str| {
         steps(vm, &["menu,43", &format!("click,{name}")]);

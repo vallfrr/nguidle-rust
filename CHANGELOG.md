@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, a long list of MacGuffin bonuses scrolls with the right stick, and the daycare no longer shows the scroll bar of the equipment bonuses behind it.
+
 ## [0.12.36] - 2026-12-24
 
 - On the console, a long boss name in Misc. Stats stays on one line, so each value stays next to its label.

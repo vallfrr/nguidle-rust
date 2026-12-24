@@ -189,8 +189,15 @@ pub(crate) fn scroll_bar(go: &Value) -> bool {
     })).unwrap_or(false)
 }
 
-/// The inventory's scroll view of the bonuses the equipment gives.
-const EQUIPMENT_BONUSES: &str = "Scrollrect";
+/// The panels of the inventory's upper half, the one on top first: (panel, its scroll view of bonuses, the text inside).
+const BONUS_LISTS: &[(&str, &str, &str)] = &[
+    ("Daycare Panel + AllDaycare Controller", "", ""), ("MacGuffin Panel", "Scroll Rect", "Macguffin Text"), ("Current Equipment", "Scrollrect", "Equipment Stats"),
+];
+
+fn bonus_list(tr: &Value) -> bool {
+    let named = |tr: &Value, name: &str| with_go(&go_of(tr), |g| g.name == name).unwrap_or(false);
+    BONUS_LISTS.iter().any(|(panel, view, _)| named(tr, view) && with_tr(tr, |t| t.parent.clone()).is_some_and(|parent| named(&parent, panel)))
+}
 
 fn frame_corner(go: &Value) -> bool {
     with_go(go, |g| g.name.starts_with("Middle Bolt")).unwrap_or(false)
@@ -1781,14 +1788,21 @@ impl DesktopLayout {
             }
         }
         // Inventory: the bag is the page's block, and a long list of equipment bonuses scrolls beside it like in the game
-        let bonuses = self.named_in(parts, "Current Equipment").and_then(|(n, x)| self.named(&n, x, EQUIPMENT_BONUSES));
-        if let Some((view, x)) = bonuses.filter(|_| allow_scroll) {
+        // (the MacGuffins and the daycare open over the equipment: only the list in sight scrolls; closed panels wait outside, one just below the page)
+        let open = BONUS_LISTS.iter().find_map(|(panel, view, text)| {
+            let (n, x) = self.named_in(parts, panel).filter(|(_, x)| left(*x) > 0.0 && vertical_bounds(*x).0.abs() < 50.0)?;
+            Some(self.named(&n, x, view).map(|(v, x)| (v, x, *text)))
+        }).flatten();
+        if let Some((view, x, text)) = open.filter(|(view, ..)| allow_scroll && !self.regions.iter().any(|r| Some(r.key) == id(view))) {
             let k = id(&view).unwrap_or(0);
             if let (Some(comp), Some((_, full))) = (views.get(&k), self.content_rows(vm, &view, x, views)) {
                 let (range, off) = native_scroll(vm, comp);
                 let (top, bottom) = vertical_bounds(x);
                 // it stops on a whole line
-                let line = self.named(&view, x, "Equipment Stats").map_or(1.0, |(text, _)| line_height(&text)).max(1.0);
+                let text = self.named(&view, x, text).map(|(text, _)| text).unwrap_or_default();
+                let line = line_height(&text).max(1.0);
+                // a text that scrolls keeps its size
+                self.text_fit.remove(&id(&text).unwrap_or(0));
                 let hidden = ((full - (bottom - top)).max(0.0) / line).ceil() * line;
                 let right = self.width() - 3.0;
                 let view = [left(x), top, left(x) + width(x), bottom];
@@ -1933,8 +1947,8 @@ impl DesktopLayout {
             lists.push(ListSpan { tr: tr.clone(), top, bottom: top + h, real, full, head });
             return;
         }
-        // the equipment bonuses scroll in their own box: what it hides does not press the bag
-        if with_go(&go, |g| g.name == EQUIPMENT_BONUSES).unwrap_or(false) {
+        // these bonuses scroll in their own box: what it hides does not press the bag
+        if bonus_list(tr) {
             solid.push((top, top + h));
             return;
         }
