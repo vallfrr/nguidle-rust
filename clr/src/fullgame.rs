@@ -547,15 +547,19 @@ fn controller(vm: &mut Vm, r: &mut Report) {
             top.is_some_and(|t| t.0 < 0.5 && t.1 > 1300.0) && end.is_some_and(|e| (e.0 - e.1).abs() < 0.5) && back.is_some_and(|b| b.0 < 0.5), format!("{top:?} -> {end:?} -> {back:?}"));
         steps(vm, &["call,OfflineProgressSplashScreen.closeScreen"]);
     }
-    // Adventure: the log's frame reaches the bottom of the page, also at the scale where nothing has to be squeezed
-    steps(vm, &["consolescale,100", "menu,3"]);
-    frames(vm, 4);
-    crate::console_mode::sync(vm);
-    crate::console_mode::fit_screen(vm, 960.0, 544.0);
-    crate::desktop_layout::rebuild(vm);
-    let log = vm.eng.gos.iter().find(|go| with_go(go, |g| g.active && g.name == "Adventure Log") == Some(true)).map(crate::unity::transform_of)
-        .and_then(|tr| vm.eng.desktop_layout.rect(&tr)).map(|x| x.origin[1] - x.pivot[1] * x.h);
-    r.check("the Adventure log reaches the bottom of its page", log.is_some_and(|y| y.abs() < 2.0), format!("{log:?}"));
+    // Adventure: the log's frame is drawn and reaches the bottom of the page, squeezed or not
+    for scale in ["100", "120"] {
+        steps(vm, &[&format!("consolescale,{scale}"), "menu,3"]);
+        frames(vm, 4);
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        let log = vm.eng.gos.iter().find(|go| with_go(go, |g| g.active && g.name == "Adventure Log") == Some(true)).map(crate::unity::transform_of);
+        let end = log.as_ref().and_then(|tr| vm.eng.desktop_layout.rect(tr)).map(|x| x.origin[1] - x.pivot[1] * x.h);
+        let page = 600.0 - 60000.0 / scale.parse::<f32>().unwrap();
+        r.check(&format!("the Adventure log reaches the bottom of its page ({scale} %)"),
+            end.is_some_and(|y| (y - page).abs() < 2.0) && log.is_some_and(|tr| !vm.eng.desktop_layout.frameless(&tr)), format!("{end:?}, page {page}"));
+    }
     // the inventory's lists of bonuses scroll beside the bag, down to their last line; the daycare that covers them has none
     for scale in ["100", "120"] {
         steps(vm, &[&format!("consolescale,{scale}")]);
