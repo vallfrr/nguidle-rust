@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.12.39] - 2026-12-24
+
+- On the console, at the 100 % scale, the log of Adventure fills its frame down to the bottom of the page, a long list of MacGuffin bonuses scrolls, the equipment bonuses end on a whole line, and the Item Daycare no longer shows the scroll bar of the list behind it, and the thin lines around bars and boxes are always drawn whole.
+
 ## [0.12.38] - 2026-12-24
 
 - On the console, with numbers written in words (Suffix style), the totals of Gold Diggers stay on one line instead of pushing the page up, and the HP of the player column stay on one line, off the ends of their bar.
