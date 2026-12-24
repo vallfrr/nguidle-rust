@@ -554,6 +554,14 @@ impl DesktopLayout {
             for (text, x) in title {
                 self.slide(&text, x, [0.0, -3.0]);
             }
+            // the HP stay on one line, off the ends of their bar, however long the number's name is
+            if let Some((text, x)) = self.named(&node, at, "HP Bar").and_then(|(bar, bx)| self.named(&bar, bx, "Text")) {
+                if let Some(key) = id(&text) {
+                    self.tidy.insert(key, 5);
+                    self.text_fit.insert(key);
+                    self.rects.insert(key, horizontal(x, left(x) + 5.0, width(x) - 10.0));
+                }
+            }
             let mut parts = vec![(node, at)];
             for (_, bolt, x) in roots.iter().filter(|(n, _, x)| n.starts_with("Middle Bolt") && left(*x) < 200.0) {
                 let y = 600.0 - x.origin[1];
