@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.12.38] - 2026-12-24
+
+- On the console, with numbers written in words (Suffix style), the totals of Gold Diggers stay on one line instead of pushing the page up, and the HP of the player column stay on one line, off the ends of their bar.
+
 ## [0.12.37] - 2026-12-24
 
 - On the console, a long list of MacGuffin bonuses scrolls with the right stick, and the daycare no longer shows the scroll bar of the equipment bonuses behind it.
