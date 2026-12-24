@@ -1,4 +1,4 @@
-# ADR 0017 — Augment catch-up at the running game's prices (browser host)
+# ADR 0017 — Augment catch-up at the running game's prices (browser and console hosts)
 
 ## Observation
 
@@ -22,6 +22,8 @@ On the browser host (`Session::set_live_augment_costs(true)`), the engine answer
 - Augments are handled in the game's order and none stops the others.
 - The summary text is the game's own ("Gained N levels in X!").
 - Every other host keeps the game's own catch-up.
+
+On 24 December 2026 the maintainer extended it to the console: `ngu_init` turns it on. The PC keeps the game's own catch-up.
 
 ## Consequences
 
