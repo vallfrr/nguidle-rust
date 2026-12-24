@@ -21,21 +21,23 @@ real=${NGU_REAL_SAVE:-$NGU_WORK/saves/imported-backup/NGUSaveSteam.txt}
 steps=()
 if [[ -f "$real" ]]; then
     cp -- "$real" "$run/start.sav"
-    steps+=("click,Create New Game" "click,Slot 1" "click,Create New Game" "w,30" "click,PLAY" "w,10" "open,$run/start.sav" "w,100")
+    steps+=("click,Create New Game" "click,Slot 1" "click,Create New Game" "w,30" "click,PLAY" "w,10" "open,$run/start.sav" "w,5" "click,On To The Game" "w,100")
 else
     steps+=("click,Create New Game" "click,Slot 1" "click,Create New Game" "w,30" "click,PLAY" "w,10" "do,$NGU_RUST_REPO/dev/unlock.steps" "ultimate" "w,100")
 fi
 for round in $(seq 1 "$rounds"); do
     IFS=';' read -ra clicks <<< "$(bash "$NGU_RUST_REPO/tools/rand-steps.sh" 150 $((seed * 1000 + round)))"
     steps+=("${clicks[@]}" "w,36000")
-    if [[ $round -eq $(( (rounds + 1) / 2 )) ]]; then steps+=("call,Character.addOfflineProgress,7200" "w,300"); fi
+    if [[ $round -eq $(( (rounds + 1) / 2 )) ]]; then steps+=("call,Character.addOfflineProgress,7200" "w,300" "click,On To The Game"); fi
 done
 steps+=("s,SAVE")
 
 play() { # name, extra environment
     local name=$1; shift
     mkdir -p "$run/$name"
-    cp -r -- "$NGU_PREPARED" "$run/$name/data"
+    # the game's data without the saves of the prepared folder: an occupied slot 1 would keep the run on the title screen
+    mkdir "$run/$name/data"
+    for file in "$NGU_PREPARED"/*; do [[ ${file##*/} == save ]] || ln -s -- "$file" "$run/$name/data/"; done
     local list=("${steps[@]/SAVE/$run/$name/final.sav}")
     local start=$(date +%s)
     env NGU_FIXED_NOW=1700000000 NGU_DESKTOP=1 NGU_GUARD_STATS=1 NGU_SAVE_DIR="$run/$name/save" "$@" \
@@ -46,6 +48,7 @@ play() { # name, extra environment
 play guarded &
 if [[ -z ${NGU_SKIP_UNGUARDED:-} ]]; then play unguarded NGU_NO_GUARD=1 & fi
 wait
+if grep -H 'PLAY: not found' "$run"/*/log.txt; then echo "LONG RUN: the game did not start. Logs: $run"; exit 1; fi
 echo "Shortcut answers in the guarded run (guard id: count, see docs/GUARDS.md):"
 grep -h '^\[guard\]' "$run/guarded/log.txt" | sed 's/^\[guard\] \([0-9]*\) \([0-9]*\)$/  \1: \2/' | paste -sd' ' || true
 if [[ -n ${NGU_SKIP_UNGUARDED:-} ]]; then
