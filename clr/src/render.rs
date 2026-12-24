@@ -239,7 +239,7 @@ pub(crate) fn measure_text(vm: &Vm, comp: &Value, width: Option<f32>, tidy: u8) 
     let runs = parse_rich(&t.text, t.rich, t.color, t.size as f32, t.style & 1 != 0);
     let fr = pick_pooled(vm, &t.font, false)?;
     let fb = pick_pooled(vm, &t.font, true)?;
-    let wrap = t.hov == 0 && width.is_some();
+    let wrap = t.hov == 0 && width.is_some() && tidy != 5;
     let rw = width.unwrap_or(f32::MAX);
     let (mut max_w, mut cur_w, mut lines) = (0f32, 0f32, 1usize);
     let mut last_space_w: Option<f32> = None;
@@ -933,6 +933,9 @@ impl Renderer {
                         t.best_fit = true;
                         t.min_size = (t.size * 3 / 4).max(1);
                         t.max_size = t.size;
+                    }
+                    if tidy == 5 {
+                        t.hov = 1; // one line: long numbers make it smaller, they never wrap it
                     }
                     if vm.eng.desktop_layout.pc_resolutions {
                         if let Some(label) = crate::desktop_layout::pc_resolution_label(&t.text) {

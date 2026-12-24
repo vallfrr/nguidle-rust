@@ -1150,8 +1150,12 @@ impl DesktopLayout {
             // the totals' box would cover the last line of the diggers above it
             self.frameless.extend(self.named(&menu, mx, "Bottom Panel").and_then(|(n, _)| id(&n)));
             self.no_block = true;
-            if let Some((info, _)) = self.named_in(page, "Bottom Panel").and_then(|(b, bx)| self.named(&b, bx, "Info Text")) {
-                tidy(self, &info, 5);
+            if let Some((bottom, bx)) = self.named_in(page, "Bottom Panel") {
+                if let Some((info, ix)) = self.named(&bottom, bx, "Info Text") {
+                    tidy(self, &info, 5);
+                    self.text_fit.extend(id(&info));
+                    self.rects.extend(id(&info).map(|key| (key, horizontal(ix, left(bx) + 14.0, width(bx) - 28.0))));
+                }
             }
             // each digger's last line stays clear of the bottom of its box
             let mut infos = vec![];

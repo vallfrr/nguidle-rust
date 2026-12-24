@@ -500,6 +500,27 @@ fn controller(vm: &mut Vm, r: &mut Report) {
     }
     r.check("lists open at their top and stop at their end",
         ends.iter().all(|(top, end)| top.is_some_and(|t| t.0 < 0.5) && end.is_some_and(|e| e.0 <= e.1 + 0.5)), format!("{ends:?}"));
+    // Gold Diggers: numbers written in words must not wrap the line of totals and push the page up
+    let mut pages = vec![];
+    for number in ["1", "101.899 Quattuordecillion"] {
+        // from another page, so that this one is laid out again
+        steps(vm, &["menu,12"]);
+        crate::desktop_layout::rebuild(vm);
+        steps(vm, &["menu,44"]);
+        frames(vm, 4);
+        for text in vm.eng.gos.clone().iter().filter_map(|go| with_go(go, |g| g.comps.clone())).flatten() {
+            with_comp(&text, |c| if let CK::Text(t) = &mut c.k {
+                if t.text.contains("GROSS GPS") {
+                    t.text = format!("<b>GROSS GPS: {number}</b>\n<b>GPS DRAINED: {number}</b>\n<b>NET GPS: {number}</b>").into();
+                }
+            });
+        }
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        pages.push(crate::focus::visible_texts(vm).into_iter().filter(|(_, t)| t.contains("GROSS GPS") || t.contains("DIGGER")).map(|(rect, _)| rect).collect::<Vec<_>>());
+    }
+    r.check("long totals keep the Gold Diggers page as it is", pages[0].len() > 4 && pages[0] == pages[1], format!("{pages:?}"));
     // the inventory's lists of bonuses scroll beside the bag, down to their last line; the daycare that covers them has none
     for (open, long, what) in [
         ("menu,4", true, "a long list of equipment bonuses scrolls to its end"),
