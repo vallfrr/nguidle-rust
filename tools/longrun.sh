@@ -65,17 +65,19 @@ fi
 # NGU_GUARD_TABLE=1: also play once per shortcut with only that shortcut disabled, to show what each one is worth
 # (extra interpreted instructions and time without it) and that the final save does not change.
 if [[ -n ${NGU_GUARD_TABLE:-} ]]; then
-    for id in $(seq 2 21); do
+    last=$(grep -c '^\[guard\]' "$run/guarded/log.txt")
+    for id in $(seq 2 "$last"); do
         play "off-$id" NGU_GUARD_OFF=$id > /dev/null &
         if (( id % 4 == 1 )); then wait; fi
     done
     wait
     base=$(sed -n 's/^\[steps\] //p' "$run/guarded/log.txt")
     echo "guard  answers  extra steps without it  seconds  final save"
-    for id in $(seq 2 21); do
+    for id in $(seq 2 "$last"); do
         hits=$(sed -n "s/^\[guard\] $id //p" "$run/guarded/log.txt")
         steps_off=$(sed -n 's/^\[steps\] //p' "$run/off-$id/log.txt")
         same=$(cmp -s "$run/guarded/final.sav" "$run/off-$id/final.sav" && echo identical || echo DIFFERENT)
         printf '%5s  %7s  %+20.2f %%  %7s  %s\n' "$id" "$hits" "$(echo "($steps_off - $base) * 100 / $base" | bc -l)" "$(cat "$run/off-$id/seconds")" "$same"
-    done
+    done | tee "$run/table.txt"
+    if grep DIFFERENT "$run/table.txt" > /dev/null; then echo "GUARD TABLE: DIFFERENT. Logs: $run"; exit 1; fi
 fi
