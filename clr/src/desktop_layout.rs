@@ -1169,6 +1169,17 @@ impl DesktopLayout {
                 }
             }
         }
+        // Info 'n Stuff: the column of buttons stands off the frame line, and the text off the column
+        if let Some((menu, mx)) = self.named_in(page, "Info Menu + Controller") {
+            if let Some((_, first)) = self.named(&menu, mx, "Achievements") {
+                for (button, bx) in self.cells(&menu, mx).into_iter().filter(|(_, bx)| (left(*bx) - left(first)).abs() < 1.0) {
+                    self.slide(&button, bx, [10.0, 0.0]);
+                }
+                if let Some((text, tx)) = self.named(&menu, mx, "Info Text") {
+                    self.map_rects(&text, tx, &|r| horizontal(r, left(r) + 16.0, width(r) - 16.0));
+                }
+            }
+        }
         // Info 'n Stuff: when its text page is not the first one, the shop button leaves the middle (it would cover the text)
         // and sits above Achievements, as wide as the other buttons
         if let Some((menu, mx)) = self.named_in(page, "Info Menu + Controller") {
@@ -1293,6 +1304,14 @@ impl DesktopLayout {
                 let (t, b) = vertical_bounds(dx);
                 self.map_rects(&dish, dx, &|r| r);
                 self.rects.extend(id(&dish).map(|k| (k, vertical(dx, t, b - t - FRAME_LINE / 2.0))));
+            }
+        }
+        // Beards: the seven small buttons start under the "Beard Active" box, off the frame line
+        if let Some((menu, mx)) = self.named_in(page, "Beard Menu + AllBeardController") {
+            if let (Some((_, active)), Some((_, first))) = (self.named(&menu, mx, "Toggle"), self.named(&menu, mx, "Beard 0")) {
+                for (button, bx) in (0..7).filter_map(|n| self.named(&menu, mx, &format!("Beard {n}"))).collect::<Vec<_>>() {
+                    self.slide(&button, bx, [left(active) - left(first), 0.0]);
+                }
             }
         }
         // Beards: the drawing shrinks (square) rather than scroll
