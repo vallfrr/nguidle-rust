@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, a long boss name in Misc. Stats stays on one line, so each value stays next to its label.
+
 ## [0.12.35] - 2026-12-24
 
 - On the console, the side buttons of Info 'n Stuff and the seven small buttons of Beards no longer sit against the frame line.

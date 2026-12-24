@@ -1404,6 +1404,16 @@ impl DesktopLayout {
                 }
             }
         }
+        // Misc. Stats: a long boss name on two lines would push every value below it off its label (Stat Breakdowns has the
+        // same nodes)
+        if let Some((menu, mx)) = self.named_in(page, "Stats Menu") {
+            if let Some((labels, lx)) = self.named(&menu, mx, "Stat Breakdown Text").filter(|(t, _)| text_of(t).contains("Highest Boss")) {
+                self.slide(&labels, lx, [-40.0, 0.0]);
+                if let Some((values, vx)) = self.named(&menu, mx, "Stat Value Text") {
+                    self.map_rects(&values, vx, &|r| horizontal(r, left(r) - 70.0, width(r) + 145.0));
+                }
+            }
+        }
         // Learn: a tab's title leaves the buttons above it
         if let Some((menu, mx)) = self.named_in(page, "How To Play Menu") {
             if let Some((title, tx)) = self.named(&menu, mx, "Title Text") {
