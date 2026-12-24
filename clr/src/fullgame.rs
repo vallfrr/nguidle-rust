@@ -521,6 +521,32 @@ fn controller(vm: &mut Vm, r: &mut Report) {
         pages.push(crate::focus::visible_texts(vm).into_iter().filter(|(_, t)| t.contains("GROSS GPS") || t.contains("DIGGER")).map(|(rect, _)| rect).collect::<Vec<_>>());
     }
     r.check("long totals keep the Gold Diggers page as it is", pages[0].len() > 4 && pages[0] == pages[1], format!("{pages:?}"));
+    // the time away: the stick brings a long list of gains down to its last line, and back
+    for scale in ["100", "110", "120"] {
+        steps(vm, &[&format!("consolescale,{scale}"), "call,OfflineProgressSplashScreen.openScreen"]);
+        for comp in vm.eng.scrollrects.clone() {
+            let text = with_comp(&comp, |c| match &c.k { CK::ScrollRect { content, .. } => Some(content.clone()), _ => None }).flatten()
+                .filter(|content| with_go(&go_of(content), |g| g.name == "OfflineProgressText") == Some(true));
+            for text in text.and_then(|content| with_go(&go_of(&content), |g| g.comps.clone())).into_iter().flatten() {
+                with_comp(&text, |c| if let CK::Text(t) = &mut c.k { t.text = "Gained 1.034E+007 levels in Block!\n".repeat(120).into(); });
+            }
+        }
+        frames(vm, 4);
+        crate::console_mode::sync(vm);
+        crate::console_mode::fit_screen(vm, 960.0, 544.0);
+        crate::desktop_layout::rebuild(vm);
+        let gains = |vm: &Vm| vm.eng.desktop_layout.regions.iter().find(|r| r.view[0] > 500.0).map(|r| {
+            (crate::desktop_layout::native_offset(vm, &r.native) + vm.eng.desktop_layout.pans.get(&r.key).copied().unwrap_or(0.0), r.native_range + r.extra)
+        });
+        let top = gains(vm);
+        pad(vm, Pad::Scroll(0.0, 9000.0));
+        let end = gains(vm);
+        pad(vm, Pad::Scroll(0.0, -9000.0));
+        let back = gains(vm);
+        r.check(&format!("the list of offline gains scrolls to its end ({scale} %)"),
+            top.is_some_and(|t| t.0 < 0.5 && t.1 > 1300.0) && end.is_some_and(|e| (e.0 - e.1).abs() < 0.5) && back.is_some_and(|b| b.0 < 0.5), format!("{top:?} -> {end:?} -> {back:?}"));
+        steps(vm, &["call,OfflineProgressSplashScreen.closeScreen"]);
+    }
     // Adventure: the log's frame reaches the bottom of the page, also at the scale where nothing has to be squeezed
     steps(vm, &["consolescale,100", "menu,3"]);
     frames(vm, 4);

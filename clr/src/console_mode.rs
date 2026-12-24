@@ -1314,6 +1314,11 @@ impl Console {
             Pad::Settings | Pad::InfoStuff => None,
             Pad::Shortcut(c) => self.shortcut(vm, c),
             Pad::Scroll(_, dy) => {
+                // the time away: its only button stands under the news, so the stick moves the news and the gains together
+                if vm.eng.desktop_layout.console_modal {
+                    for r in vm.eng.desktop_layout.regions.clone() { scroll_region(vm, &r, dy); }
+                    return None;
+                }
                 // the right stick scrolls: the part under the selection, else the biggest part of the page that scrolls
                 let h = vm.eng.screen.1 as f32;
                 let under = crate::focus::pointer(vm).and_then(|(x, y)| region_at(vm, x, h - y));
