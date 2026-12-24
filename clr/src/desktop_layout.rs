@@ -526,6 +526,7 @@ impl DesktopLayout {
             }
             let has_notes = with_go(&go_of(&screen), |g| g.name == "Splash Screen").unwrap_or(false);
             self.fit(vm, &[(screen.clone(), at)], v, &views, has_notes, false);
+            if has_notes { self.offline_gains(vm, &screen, &views); }
             // the home screen's title is a little larger on a console's small screen (maintainer's request)
             if let Some(title) = children(&screen).into_iter().find(|n| with_go(&go_of(n), |g| g.name == "Title (1)").unwrap_or(false)) {
                 if let Some(x) = id(&title).and_then(|k| self.rects.get(&k).copied()) {
@@ -1821,6 +1822,29 @@ impl DesktopLayout {
                 self.region(k, k, view, 0.0, comp.clone(), range.min(hidden), off, [right - 8.0, top, right, bottom - 10.0], full);
             }
         }
+    }
+
+    /// The time away: the list of gains scrolls beside the news, like in the game, down to its last line.
+    fn offline_gains(&mut self, vm: &Vm, screen: &Value, views: &FxMap<usize, Value>) {
+        let Some(at) = id(screen).and_then(|k| self.rects.get(&k).copied()) else { return };
+        let Some((panel, px)) = self.named(screen, at, "OfflinePanel") else { return };
+        let Some((view, x)) = self.named(&panel, px, "ScrollRect") else { return };
+        let Some((text, tx)) = self.named(&view, x, "OfflineProgressText") else { return };
+        let (Some(k), Some(key)) = (id(&view), id(&text)) else { return };
+        let (Some(comp), Some(full)) = (views.get(&k), self.text_height(vm, &text, tx, 0)) else { return };
+        // it shows whole lines, at the size of the news
+        self.text_fit.remove(&key);
+        let line = line_height(&text).max(1.0);
+        let (top, bottom) = vertical_bounds(x);
+        let shown = ((bottom - top) / line).floor() * line;
+        let hidden = ((full - shown).max(0.0) / line).ceil() * line;
+        let (range, off) = native_scroll(vm, comp);
+        let range = range.min(hidden);
+        let pan = self.pan(k, hidden - range);
+        self.resize_own(&view, x, vertical(x, top, shown));
+        self.rects.insert(key, vertical(tx, top - off - pan, full + line));
+        let right = self.width() - 3.0;
+        self.region(k, k, [left(x), top, left(x) + width(x), top + shown], hidden - range, comp.clone(), range, off, [right - 8.0, top, right, top + shown], full);
     }
 
     /// A log (the adventure's) shows its last lines, whole ones only; the stick goes back up through the older ones.
