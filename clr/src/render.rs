@@ -1203,7 +1203,7 @@ impl Renderer {
         match (im.typ, &tex) {
             (1, Some(_)) if border.iter().any(|b| *b > 0.0) => {
                 let k = 100.0 / ppu.max(1.0);
-                let (bl, bb, br, bt) = (border[0] * k, border[1] * k, border[2] * k, border[3] * k);
+                let [bl, bb, br, bt] = [0, 1, 2, 3].map(|side| border_width(border[side] * k, self.scale * x.scale[side % 2].abs()));
                 let (w, h) = (local[2], local[3]);
                 let xs = [0.0, bl.min(w * 0.5), (w - br).max(w * 0.5), w];
                 let ys = [0.0, bb.min(h * 0.5), (h - bt).max(h * 0.5), h];
@@ -1734,6 +1734,12 @@ pub fn load_png_bytes(b: &[u8]) -> Option<Tex> {
     Some(Tex { w, h, px })
 }
 
+/// Width given to a frame's border of `w` units drawn at `scale` pixels per unit: at least one pixel (and a hair, for the
+/// GPU's rounding), as a thinner line can fall between two rows of pixels and vanish.
+fn border_width(w: f32, scale: f32) -> f32 {
+    if w > 0.0 && scale > 0.0 { w.max(1.01 / scale) } else { w }
+}
+
 /// Sharp bilinear: an enlarged sprite keeps the hard edges of its pixels, blended over one screen pixel instead of the
 /// whole texel, so the art does not blur. `texels` is the texel span of one screen pixel; at 1 or more (original size,
 /// reduced) the position is unchanged and the sampling stays the plain bilinear of Unity. Same formula in the GPU shaders.
@@ -1945,7 +1951,15 @@ mod sharp_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_rich, ReadAhead};
+    use super::{border_width, parse_rich, ReadAhead};
+
+    /// The one-unit line around a bar is still drawn on a small screen, and unchanged on a larger one.
+    #[test]
+    fn a_thin_border_covers_a_row_of_pixels() {
+        for scale in [0.5, 544.0 / 600.0, 0.9973] { assert!(border_width(1.0, scale) * scale >= 1.0); }
+        assert_eq!(border_width(1.0, 1.088), 1.0);
+        assert_eq!(border_width(0.0, 0.5), 0.0);
+    }
 
     /// A boss's name starts after its crown.
     #[test]
