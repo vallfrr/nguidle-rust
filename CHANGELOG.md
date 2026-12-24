@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.35] - 2026-12-24
+
 - On the console, the side buttons of Info 'n Stuff and the seven small buttons of Beards no longer sit against the frame line.
 - In console mode, the scroll bar of a page that does not move (Learn, Challenges, Stat Breakdowns, Welcome Back) no longer disappears.
 
