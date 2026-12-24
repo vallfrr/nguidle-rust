@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On the console, the side buttons of Info 'n Stuff and the seven small buttons of Beards no longer sit against the frame line.
+
 ## [0.12.34] - 2026-12-24
 
 - On the console, the texts of Learn show their first line whole and stay off the title and the scroll bar, and a label of Settings no longer touches its column's edge.
