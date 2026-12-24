@@ -654,7 +654,8 @@ impl DesktopLayout {
                 }
             }
         }
-        let page_bottom = page.iter().map(|(_, x)| vertical_bounds(*x).1).fold(f32::MIN, f32::max);
+        // (the rows shown end the page: a panel that reaches them has no line there)
+        let page_bottom = page.iter().map(|(_, x)| vertical_bounds(*x).1).fold(f32::MIN, f32::max).min(v);
         for (panel, px) in panels {
             let (t, b) = vertical_bounds(px);
             let button = with_go(&go_of(&panel), |g| g.comps.iter().any(|c| with_comp(c, |c| matches!(&c.k, CK::Sel(_))).unwrap_or(false))).unwrap_or(false);
@@ -1009,6 +1010,13 @@ impl DesktopLayout {
                     let (lt, lb) = vertical_bounds(lx);
                     let dy = bottom + 2.0 - lt;
                     if dy < 0.0 {
+                        // the plates at both ends of its line come up with it
+                        let mut bolts = vec![];
+                        for (root, rx) in page { self.all_bolts(root, *rx, &mut bolts); }
+                        for (bolt, at) in bolts {
+                            let (t, b) = vertical_bounds(at);
+                            if ((t + b) / 2.0 - lt).abs() < 24.0 { self.rects.insert(id(&bolt).unwrap(), vertical(at, t + dy, b - t)); }
+                        }
                         // the whole log comes up (its parts keep their places), then its frame and view reach down again
                         self.map_rects(&log, lx, &|r| { let (t, b) = vertical_bounds(r); vertical(r, t + dy, b - t) });
                         let lx = self.now(&log, &lx).unwrap_or(lx);
@@ -1276,6 +1284,8 @@ impl DesktopLayout {
                 if let Some(key) = id(&info) {
                     self.frameless.insert(key);
                 }
+                // nor a second one, cut in half, above the list beside the description's frame
+                self.frameless.extend(self.named(&menu, mx, "Challenges Panel").and_then(|(n, _)| id(&n)));
                 // its fourth line (the objective) needs the room above
                 if let Some((text, tx)) = self.named(&info, ix, "Text") {
                     let (top, bottom) = vertical_bounds(tx);
@@ -1862,7 +1872,8 @@ impl DesktopLayout {
         let back = (self.pan(key, extra) / line).round() * line;
         let by = end - shown - extra + back - vertical_bounds(lx).0;
         self.slide(&log, lx, [0.0, -by]);
-        let clip = [left(x), end - shown, left(x) + width(x) - FRAME_LINE, end];
+        // (the tails of the line above stay hidden)
+        let clip = [left(x), end - shown + 2.0, left(x) + width(x) - FRAME_LINE, end];
         self.clips.insert(key, ScrollClip { bounds: clip, rows: None });
         self.region(key, key, clip, extra, Value::Null, 0.0, 0.0, [-100.0, 0.0, -90.0, 10.0], height);
         if let Some(region) = self.regions.last_mut().filter(|r| r.key == key) {
