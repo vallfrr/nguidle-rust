@@ -248,7 +248,8 @@ pub struct Engine {
     pub resume_off: bool,
     /// How many times time the host was away has been applied.
     pub resumed: u32,
-    /// Augment catch-up charges what the running game charges (browser and console hosts, see `vm/offline_augments.rs`).
+    /// Time away gives what the running game gives: the prices of the augments, AutoAdvance of the basic training (browser and
+    /// console hosts, see `vm/offline_augments.rs` and `vm/offline_training.rs`).
     pub live_augment_costs: bool,
     pub(crate) achievements: crate::achievements::Book,
     pub(crate) motion: crate::motion::Motion,
