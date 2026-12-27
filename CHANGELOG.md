@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - The Augments page costs a very late game about 13 % less: its bars reuse the speeds already worked out in the same update.
+- In the browser and on the console, AutoAdvance of Basic Training now works during time away: the next skills open and train as they would with the game left open (ADR 0022).
 
 ## [0.12.41] - 2026-12-24
 

@@ -204,6 +204,10 @@ fn sel<R>(v: &Value, f: impl FnOnce(&mut SelD) -> R) -> Option<R> {
     .flatten()
 }
 
+pub(crate) fn toggle_is_on(v: &Value) -> bool {
+    sel(v, |s| s.is_on).unwrap_or(false)
+}
+
 fn set_text_comp(v: &Value, s: &str) {
     // what the layouts read of a text besides its height: whether it is blank, and Info 'n Stuff's first page
     let kind = |s: &str| (s.trim_start().is_empty(), s.trim_start().starts_with("Hey Steam"));
