@@ -35,7 +35,14 @@ python -B tools/doctor
 
 The last command validates the original data, prepares local assets, builds
 the desktop engine and prints its launch command. Use `-ExtractOnly` to
-prepare data without compiling.
+prepare data without compiling. The preparer checks the game against a SHA-256
+manifest first. By default the prepared data goes to `work/prepared/pc`, the
+saves to `work/prepared/pc/save` and the build to `build/win`.
+
+The preparer also caches the icons of the Steam achievements. To refresh them,
+run `python tools/fetch-achievement-icons.py <prepared-data-directory>`. For the
+Vita, pass that cache's `tex/steam-achievements` folder as a third folder to
+`ngu-prepare vita` to put the icons in `ngu.pak`.
 
 ## WSL or Linux
 
